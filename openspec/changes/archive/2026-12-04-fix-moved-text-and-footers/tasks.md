@@ -29,4 +29,12 @@
 
 Задачи закрываются после подтверждения приёмки (требование capability `change-lifecycle`): идентификатор PR, прогон проверки, локальный `pytest -q`. Пока приёмка не подтверждена — задачи остаются открытыми, а change — активным.
 
-- [ ] 4.1 После подтверждения приёмка (PR + зелёный прогон) закрыть задачи приёмки в этом файле с фактами (ID PR, результат `pytest -q`).
+- [x] 4.1 После подтверждения приёмка (PR + зелёный прогон) закрыть задачи приёмки в этом файле с фактами (ID PR, результат `pytest -q`).
+  - Выполнено: факты приёмки зафиксированы до архивирования — PR **#17** — https://github.com/EduardParfenov/file_compare_v2/pull/17 (state `MERGED`, mergedAt `2026-11-20T07:56:08Z`, mergeCommit `8ae9a44`); обязательная проверка `pytest` — **SUCCESS** (GitHub Actions run `44698210771`, job `136159972248` — https://github.com/EduardParfenov/file_compare_v2/actions/runs/44698210771/job/136159972248); локальный прогон `pytest -q` — **93 passed** (4 warnings). Архивирование выполняется отдельным docs-PR: канонический порядок «в том же PR» был пропущен при слиянии PR #17, и исправление производится без переписывания истории уже слитого pull request.
+
+## Факт приёмки (зафиксирован до архивирования)
+
+- **Pull request:** #17 — https://github.com/EduardParfenov/file_compare_v2/pull/17 (MERGED, `2026-11-20T07:56:08Z`, mergeCommit `8ae9a44`).
+- **Прогон проверки:** GitHub Actions run `44698210771`, job `pytest` — SUCCESS.
+- **Локальные проверки:** `pytest -q` — 93 passed (4 warnings); `ruff check` — All checks passed; `ruff format --check` — 17 files already formatted; `openspec validate --specs` — 5 passed, 0 failed.
+- **Отклонение от канонического порядка:** архивирование выполнено отдельным docs-PR после слияния PR #17; причина — требование «Архивирование change'а выполняется в составе pull request» не было соблюдено при слиянии. История PR #17 не переписывается.
