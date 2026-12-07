@@ -110,3 +110,29 @@ Diff считается постранично: `compute_diff(header_a[i], heade
 - При потере контекста: прочитать этот файл, затем `tasks.md` (сверху вниз), затем `design.md` D1–D7 и delta-спецификацию. Не начинать этап 1 без разрешения пользователя на изменение кода.
 
 Фактический хеш коммита планирования: `git log -1 --oneline` в ветке `docs/fix-diff-semantics`.
+
+## 10. Тесты-спецификации (намеренно красные до реализации)
+
+Файлы: `tests/test_semantic_backend.py` (этапы 1–2), `tests/test_semantic_api_contract.py` (этап 3), `tests/test_semantic_frontend.py` (этап 4, реальный `app.js` через Playwright).
+
+Команда: `pytest -q tests/test_semantic_backend.py tests/test_semantic_api_contract.py tests/test_semantic_frontend.py`.
+Факт на 2026-12-07: **14 failed** — все падают по отсутствующей функциональности, ни одного зелёного или пропущенного.
+
+| Тест | Пункт плана | Вход | Ожидаемый результат | Почему красный сейчас |
+| --- | --- | --- | --- | --- |
+| `test_extraction_exposes_three_streams` | 4.1, этап 1 | PDF со строкой `ACME`, телом `Body`, футером `1` | `header_text`, `footer_text`, `header_lines`/`footer_lines` с bbox и индексами, `words[].stream == "main"` | `KeyError: 'header_text'` |
+| `test_header_footer_zones_use_defaults` | 4.1, этап 1 | 4 страницы: 3 с общим футером, 1 с уникальным | зоны 40 pt, порог 3 страницы; уникальная строка остаётся в теле | `KeyError: 'header_text'` |
+| `test_main_indices_are_not_shifted_by_service_zones` | 4.1, этап 1 | PDF с `HEAD`, `Alpha Beta`, `PAGE` | индекс слова `Alpha` указывает на подстроку в потоке `main` | `KeyError: 'stream'` |
+| `test_alignment_module_is_available` | 4.2, этап 2 | импорт `services.alignment` | модуль существует | `ModuleNotFoundError` |
+| `test_moved_unit_is_classified` | 4.2, этап 2 | два набора юнитов с переставленными `text_hash` | два `MOVED` с `source_unit_id`/`target_unit_id` | `ModuleNotFoundError` |
+| `test_ambiguous_duplicate_is_not_moved` | 4.2, этап 2 | дубли с неоднозначным сопоставлением | `MOVED` нет, есть `DELETE` | `ModuleNotFoundError` |
+| `test_summary_has_new_keys[moved_chars]` | 4.6, этап 2 | `compute_diff("Alpha", "Alpha Beta")` | ключ `moved_chars` и старые ключи | `AssertionError` |
+| `test_summary_has_new_keys[header_footer_chars]` | 4.6, этап 2 | тот же вход | ключ `header_footer_chars` и старые ключи | `AssertionError` |
+| `test_compare_exposes_full_semantic_contract` | 4.5, этап 3 | два PDF через `POST /api/v1/compare` | `header_diff`, `header_diff_pages`, `footer_diff_pages`, `header_lines`/`footer_lines`, новые ключи `summary` + обратная совместимость | `AssertionError: 'header_diff'` |
+| `test_moved_block_is_rendered_with_yellow_style` | 4.4, этап 4 | PDF с переставленными абзацами | хотя бы один `.diff-word.moved` | `AssertionError` |
+| `test_arrow_appears_on_click_and_hides_on_second_click` | 4.3, этап 4 | PDF с удалённым предложением | после клика 1 путь стрелки, после повторного — 0 | `assert 0 == 1` |
+| `test_footer_line_box_exists_and_has_no_arrow` | 4.4 + 4.3, этап 4 | PDF с изменённым футером | `.diff-line[data-stream="footer"]` с ненулевой высотой; клик не даёт стрелки | `AssertionError` (бокса нет) |
+| `test_header_footer_list_is_kept` | 4.4, этап 4 | тот же PDF | текст «Изменения в колонтитулах» в интерфейсе | `assert 0 >= 1` |
+| `test_arrow_keeps_target_after_resize` | 4.3 + риск «геометрия», этап 4 | PDF с удалением, resize 1280×800 → 1024×700 | атрибут `d` стрелки меняется, цель остаётся привязана | `assert 0 == 1` |
+
+После реализации все 14 тестов должны стать зелёными; до этого коммит тестов не должен восприниматься как готовое решение.
