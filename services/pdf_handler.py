@@ -1,148 +1,374 @@
 """Извлечение текста и координат из PDF-файлов через PyMuPDF (fitz).
 
 Отвечает за:
-- извлечение плоского текста каждой страницы;
-- выделение колонтитулов (`footer_text` — текст в нижней полосе страницы,
-  см. `FOOTER_BAND`): они не участвуют в основном тексте и сравниваются
-  отдельно;
-- извлечение координат слов и текстовых блоков (X, Y, ширина, высота)
-  через page.get_text("words") и page.get_text("blocks") для наложения
-  прозрачного diff-слоя поверх виртуальной подложки страниц;
-- рендер конкретной страницы в PNG (байты) для ИИ-отчета по странице
-  с визуальным контекстом (таблицы, сдвиги верстки).
 
-Все функции работают с путями к файлам и возвращают структуры, удобные для
-передачи на фронтенд вместе с результатом diff.
+- извлечение плоского текста каждой страницы;
+- выделение колонтитулов в симметричных зонах по 40 pt (сверху и снизу)
+  с проверкой повторяемости (минимум на 3 страницах): текст зон уходит в
+  ``header_text`` / ``footer_text``, а строки — в ``header_lines`` /
+  ``footer_lines`` и не участвуют в основном тексте;
+- извлечение координат слов и текстовых блоков (X, Y, ширина, высота)
+  через ``get_text("words")`` и ``get_text("blocks")`` для наложения
+  прозрачного diff-слоя поверх подложки страниц;
+- нормализацию текста с картой смещений: глобальные индексы слов остаются
+  в исходной шкале координат;
+- построение устойчивых юнитов (``units``) для последующего выравнивания;
+- рендер конкретной страницы в PNG (байты) для ИИ-отчёта по странице.
 """
 
 from __future__ import annotations
 
+import hashlib
+import logging
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass
+
 import fitz  # PyMuPDF
 
+logger = logging.getLogger(__name__)
 
-#: Высота полосы колонтитула (в пунктах) снизу страницы — текст в этой
-#: полосе считается колонтитулом: он выносится в ``footer_text`` и сравнивается
-#: отдельно от основного текста (см. `main.py` — ``footer_diff``).
+#: Высота верхней полосы колонтитула в пунктах.
+HEADER_BAND: float = 40.0
+#: Высота нижней полосы колонтитула в пунктах (прежнее имя сохранено).
 FOOTER_BAND: float = 40.0
+#: Минимальное число страниц, на которых строка зоны должна повторяться,
+#: чтобы считаться колонтитулом. Для документов короче порога зона
+#: определяется только геометрией (прежнее поведение).
+SERVICE_ZONE_MIN_PAGES: int = 3
+
+
+@dataclass(frozen=True)
+class NormalizedText:
+    """Нормализованный текст и карта его смещений в исходный текст.
+
+    Attributes:
+        text: Нормализованная строка.
+        offsets: Для каждого нормализованного символа — исходный индекс;
+            последний элемент равен длине исходной строки.
+    """
+
+    text: str
+    offsets: list[int]
+
+
+@dataclass(frozen=True)
+class TextUnit:
+    """Юнит текста — строка PyMuPDF с устойчивым идентификатором.
+
+    Attributes:
+        unit_id: Хеш страницы, bbox (до 1 pt) и нормализованного текста.
+        page_no: Номер страницы (1-based).
+        bbox: Координаты строки в пунктах страницы.
+        text: Исходный текст строки.
+        text_hash: Хеш нормализованного текста для LCS-выравнивания.
+        zone: Один из потоков ``main``, ``header``, ``footer``.
+        text_index: Порядковый номер юнита в текстовом потоке документа;
+            используется для решения «тот же фрагмент или перенос».
+    """
+
+    unit_id: str
+    page_no: int
+    bbox: list[float]
+    text: str
+    text_hash: str
+    zone: str
+    text_index: int
+
+
+@dataclass(frozen=True)
+class _Line:
+    """Строка страницы с координатами (внутреннее представление)."""
+
+    bbox: list[float]
+    text: str
 
 
 class PdfHandlerError(Exception):
     """Базовая ошибка обработки PDF."""
 
 
-def extract_text_and_coords(pdf_path: str) -> dict:
-    """Извлечь текст и координаты всех элементов со страниц PDF.
+def normalize_text(text: str) -> NormalizedText:
+    """Нормализовать текст и построить карту смещений в исходную строку.
 
-    Колонтитулы (текст в нижней полосе страницы — см. `FOOTER_BAND`)
-    выделяются в поле ``footer_text`` и не участвуют в основном тексте
-    (``text``, ``full_text``, ``words``); их сравнение выполняется
-    отдельно (``footer_diff`` в ответе `/api/v1/compare`).
+    NFKC, неразрывные пробелы, дефисные переносы, мягкие дефисы и
+    повторяющиеся пробелы не смещают индексы слов: каждый символ
+    нормализованной строки помнит свой исходный индекс.
+
+    Args:
+        text: Исходный текст страницы или слова.
+
+    Returns:
+        Нормализованный текст вместе с картой смещений.
+    """
+    chars: list[str] = []
+    offsets: list[int] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char in "-\u2010\u2011\u2012\u2013" and index + 1 < len(text):
+            if text[index + 1] in "\n\r":
+                index += 2  # дефисный перенос: соединяем две части слова
+                continue
+        if char == "\u00ad":
+            index += 1  # мягкий дефис невидим
+            continue
+        canonical = " " if char == "\u00a0" else unicodedata.normalize("NFKC", char)
+        for out_char in canonical:
+            chars.append(out_char)
+            offsets.append(index)
+        index += 1
+
+    result_chars: list[str] = []
+    result_offsets: list[int] = []
+    for out_char, offset in zip(chars, offsets, strict=True):
+        if out_char.isspace():
+            if result_chars and result_chars[-1].isspace():
+                continue
+            result_chars.append(" ")
+        else:
+            result_chars.append(out_char)
+        result_offsets.append(offset)
+    result_offsets.append(len(text))
+    return NormalizedText("".join(result_chars), result_offsets)
+
+
+def _page_lines(page: fitz.Page) -> list[_Line]:
+    """Извлечь строки страницы из ``get_text("dict")`` в порядке чтения."""
+    lines: list[_Line] = []
+    for block in page.get_text("dict").get("blocks", []):
+        if block.get("type") != 0:
+            continue
+        for line in block.get("lines", []):
+            text = "".join(span["text"] for span in line.get("spans", []))
+            if text.strip():
+                lines.append(_Line(bbox=[float(v) for v in line["bbox"]], text=text))
+    return lines
+
+
+def _line_zone(line: _Line, page_height: float) -> str:
+    """Определить зону строки по её вертикальному центру."""
+    center_y = (line.bbox[1] + line.bbox[3]) / 2
+    if center_y < HEADER_BAND:
+        return "header"
+    if center_y > page_height - FOOTER_BAND:
+        return "footer"
+    return "main"
+
+
+def _repetition_key(text: str) -> str:
+    """Построить шаблон строки: цифры заменяются заполнителем ``#``."""
+    return re.sub(r"\d+", "#", normalize_text(text).text)
+
+
+def _repeated_zone_texts(
+    lines_by_page: list[list[_Line]], heights: list[float]
+) -> dict[str, set[str]]:
+    """Найти шаблоны зон, повторяющиеся минимум на трёх страницах."""
+    counts: dict[str, Counter[str]] = {"header": Counter(), "footer": Counter()}
+    for lines, height in zip(lines_by_page, heights, strict=True):
+        seen: dict[str, set[str]] = {"header": set(), "footer": set()}
+        for line in lines:
+            zone = _line_zone(line, height)
+            if zone in seen:
+                seen[zone].add(_repetition_key(line.text))
+        for zone, keys in seen.items():
+            counts[zone].update(keys)
+    threshold = min(SERVICE_ZONE_MIN_PAGES, max(1, len(lines_by_page)))
+    return {
+        zone: {key for key, count in counter.items() if count >= threshold}
+        for zone, counter in counts.items()
+    }
+
+
+def _join_zone_lines(lines: list[_Line], stream: str) -> tuple[str, list[dict]]:
+    """Собрать текст потока и метаданные его строк с индексами в потоке."""
+    offset = 0
+    items: list[dict] = []
+    for line in lines:
+        end = offset + len(line.text)
+        items.append(
+            {
+                "text": line.text,
+                "bbox": line.bbox,
+                "char_start": offset,
+                "char_end": end,
+                "stream": stream,
+            }
+        )
+        offset = end + 1
+    return "\n".join(line.text for line in lines), items
+
+
+def _build_page_parts(
+    lines: list[_Line], height: float, repeated: dict[str, set[str]]
+) -> dict:
+    """Разделить строки страницы на основной текст и два потока колонтитулов."""
+    header_raw: list[_Line] = []
+    footer_raw: list[_Line] = []
+    main_raw: list[_Line] = []
+    service_bboxes: list[list[float]] = []
+    for line in lines:
+        zone = _line_zone(line, height)
+        key = _repetition_key(line.text)
+        if zone in ("header", "footer") and key in repeated[zone]:
+            target = header_raw if zone == "header" else footer_raw
+            target.append(line)
+            service_bboxes.append(line.bbox)
+        else:
+            main_raw.append(line)
+
+    header_text, header_lines = _join_zone_lines(header_raw, "header")
+    footer_text, footer_lines = _join_zone_lines(footer_raw, "footer")
+    unit_lines = (
+        [(line, "main", index) for index, line in enumerate(main_raw)]
+        + [(line, "header", index) for index, line in enumerate(header_raw)]
+        + [(line, "footer", index) for index, line in enumerate(footer_raw)]
+    )
+    return {
+        "text": "\n".join(line.text for line in main_raw),
+        "header_text": header_text,
+        "footer_text": footer_text,
+        "header_lines": header_lines,
+        "footer_lines": footer_lines,
+        "service_bboxes": service_bboxes,
+        "unit_lines": unit_lines,
+    }
+
+
+def _inside(inner: list[float], outer: list[float]) -> bool:
+    """Проверить, что центр inner лежит внутри outer (с допуском 1 pt)."""
+    center_x = (inner[0] + inner[2]) / 2
+    center_y = (inner[1] + inner[3]) / 2
+    return (
+        outer[0] - 1 <= center_x <= outer[2] + 1
+        and outer[1] - 1 <= center_y <= outer[3] + 1
+    )
+
+
+def _word_entry(entry: tuple, start: int | None, end: int | None, stream: str) -> dict:
+    """Собрать словарь слова с координатами и индексами в потоке."""
+    return {
+        "x0": float(entry[0]),
+        "y0": float(entry[1]),
+        "x1": float(entry[2]),
+        "y1": float(entry[3]),
+        "word": entry[4],
+        "block": int(entry[5]),
+        "line": int(entry[6]),
+        "word_no": int(entry[7]),
+        "global_char_start": start,
+        "global_char_end": end,
+        "stream": stream,
+    }
+
+
+def _attach_unit(word: dict, bbox: list[float], units: list[tuple[_Line, str]]) -> None:
+    """Привязать слово к юниту строки по пересечению bbox."""
+    for line, unit_id in units:
+        if _inside(bbox, line.bbox):
+            word["unit_id"] = unit_id
+            return
+
+
+def _build_words(
+    page: fitz.Page, parts: dict, global_offset: int, page_no: int
+) -> list[dict]:
+    """Сопоставить слова страницы с текстом и юнитами через карту смещений."""
+    normalized = normalize_text(parts["text"])
+    main_units = [
+        (line, _make_unit(page_no, line, zone, index)["unit_id"])
+        for line, zone, index in parts["unit_lines"]
+        if zone == "main"
+    ]
+    cursor = 0
+    words: list[dict] = []
+    for entry in page.get_text("words") or []:
+        bbox = [float(value) for value in entry[:4]]
+        if any(_inside(bbox, zone) for zone in parts["service_bboxes"]):
+            continue
+        word_norm = normalize_text(entry[4]).text
+        idx = normalized.text.find(word_norm, cursor)
+        if idx == -1:
+            logger.warning(
+                "Слово '%s' не сопоставлено с текстом страницы %d: ложный индекс не выдан",
+                entry[4],
+                page_no,
+            )
+            word = _word_entry(entry, None, None, "main")
+            _attach_unit(word, bbox, main_units)
+            words.append(word)
+            continue
+        start = normalized.offsets[idx]
+        end = normalized.offsets[idx + len(word_norm)]
+        cursor = idx + len(word_norm)
+        word = _word_entry(entry, global_offset + start, global_offset + end, "main")
+        _attach_unit(word, bbox, main_units)
+        words.append(word)
+    return words
+
+
+def _make_unit(page_no: int, line: _Line, zone: str, text_index: int) -> dict:
+    """Построить юнит строки со стабильным идентификатором."""
+    normalized = normalize_text(line.text).text
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    coords = "|".join(str(round(value)) for value in line.bbox)
+    identity = f"{page_no}|{coords}|{normalized}"
+    unit_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    return {
+        "unit_id": unit_id,
+        "page_no": page_no,
+        "bbox": list(line.bbox),
+        "text": line.text,
+        "text_hash": digest[:16],
+        "zone": zone,
+        "text_index": text_index,
+    }
+
+
+def extract_text_and_coords(pdf_path: str) -> dict:
+    """Извлечь текст, координаты, потоки колонтитулов и юниты из PDF.
+
+    Три потока независимы: индексы ``header_lines`` / ``footer_lines``
+    считаются внутри своих зон, индексы слов основного текста — внутри
+    ``text`` страницы и сквозь весь документ. Слова зон в ``words`` не
+    попадают, что продолжает решение предыдущего change'а.
 
     Args:
         pdf_path: Путь к PDF-файлу.
 
     Returns:
-        Словарь со структурой:
-        {
-            "page_count": int,
-            "pages": [
-                {
-                    "page_number": int,      # 1-based
-                    "text": str,             # плоский текст страницы (без колонтитулов)
-                    "footer_text": str,      # текст колонтитула страницы ("" — его нет)
-                    "width": float,          # ширина страницы (pt)
-                    "height": float,         # высота страницы (pt)
-                    "words": [               # координаты отдельных слов
-                        {
-                            "x0": float, "y0": float, "x1": float, "y1": float,
-                            "word": str,
-                            "block": int, "line": int, "word_no": int
-                        },
-                        ...
-                    ],
-                    "blocks": [              # координаты текстовых блоков
-                        {
-                            "x0": float, "y0": float, "x1": float, "y1": float,
-                            "text": str,
-                            "block_no": int, "block_type": int
-                        },
-                        ...
-                    ]
-                },
-                ...
-            ],
-            "full_text": str                 # конкатенация основного текста всех страниц
-        }
+        Словарь с ключами ``page_count``, ``pages``, ``full_text``, ``units``.
+        Каждая страница содержит ``text``, ``header_text``, ``footer_text``,
+        ``header_lines``, ``footer_lines``, ``words``, ``blocks``, ``width``
+        и ``height``.
 
     Raises:
-        PdfHandlerError: Если файл не может быть открыт или не содержит
-            текстового слоя (отсканированный документ).
+        PdfHandlerError: Если файл не открывается или нет текстового слоя.
     """
     try:
         doc = fitz.open(pdf_path)
     except Exception as exc:  # noqa: BLE001
         raise PdfHandlerError(f"Не удалось открыть PDF '{pdf_path}': {exc}") from exc
 
-    pages_data = []
-    full_text_parts = []
-    global_char_offset = 0  # накопленное смещение символов от начала документа
+    try:
+        raw_pages = [(page, _page_lines(page), page.rect.height) for page in doc]
+        repeated = _repeated_zone_texts(
+            [lines for _, lines, _ in raw_pages],
+            [height for _, _, height in raw_pages],
+        )
 
-    for page_index, page in enumerate(doc):
-        page_number = page_index + 1
-        rect = page.rect
-        # Колонтитулы — текст в нижней полосе страницы (FOOTER_BAND):
-        # они выносятся в footer_text и не участвуют в основном тексте,
-        # чтобы изменения колонтитулов (например, нумерация страниц)
-        # не попадали в сравнение основного текста.
-        footer_top = max(0.0, rect.height - FOOTER_BAND)
-        main_clip = fitz.Rect(0, 0, rect.width, footer_top)
-        footer_clip = fitz.Rect(0, footer_top, rect.width, rect.height)
-        text = page.get_text("text", clip=main_clip) or ""
-        footer_text = page.get_text("text", clip=footer_clip) or ""
-        full_text_parts.append(text)
+        pages_data: list[dict] = []
+        units: list[dict] = []
+        full_text_parts: list[str] = []
+        global_char_offset = 0
+        zone_counters = {"main": 0, "header": 0, "footer": 0}
 
-        # Координаты отдельных слов (для точного размещения diff-слоя)
-        # Каждое слово получает глобальные символьные индексы global_char_start /
-        # global_char_end — абсолютное смещение от начала документа сквозь все страницы.
-        raw_words = page.get_text("words", clip=main_clip) or []
-        words = []
-        page_char_offset = 0  # позиция внутри текста текущей страницы
-        for entry in raw_words:
-            # fitz возвращает (x0, y0, x1, y1, word, block, line, word_no)
-            word_text = entry[4]
-            # Ищем слово в тексте страницы, начиная с текущего позиции,
-            # чтобы корректно обрабатывать повторяющиеся слова.
-            idx = text.find(word_text, page_char_offset)
-            if idx == -1:
-                # слово не найдено — используем приблизительное смещение
-                idx = page_char_offset
-            global_char_start = global_char_offset + idx
-            global_char_end = global_char_start + len(word_text)
-            page_char_offset = idx + len(word_text)
-            words.append(
-                {
-                    "x0": float(entry[0]),
-                    "y0": float(entry[1]),
-                    "x1": float(entry[2]),
-                    "y1": float(entry[3]),
-                    "word": word_text,
-                    "block": int(entry[5]),
-                    "line": int(entry[6]),
-                    "word_no": int(entry[7]),
-                    "global_char_start": int(global_char_start),
-                    "global_char_end": int(global_char_end),
-                }
-            )
-
-        # Сдвигаем глобальное смещение на длину текста страницы плюс разделитель "\n"
-        global_char_offset += len(text) + 1
-
-        # Координаты текстовых блоков (для привязки скроллинга к якорям)
-        raw_blocks = page.get_text("blocks") or []
-        blocks = []
-        for entry in raw_blocks:
-            # fitz возвращает (x0, y0, x1, y1, text, block_no, block_type)
-            blocks.append(
+        for page_number, (page, lines, height) in enumerate(raw_pages, 1):
+            parts = _build_page_parts(lines, height, repeated)
+            words = _build_words(page, parts, global_char_offset, page_number)
+            blocks = [
                 {
                     "x0": float(entry[0]),
                     "y0": float(entry[1]),
@@ -152,24 +378,34 @@ def extract_text_and_coords(pdf_path: str) -> dict:
                     "block_no": int(entry[5]),
                     "block_type": int(entry[6]),
                 }
+                for entry in page.get_text("blocks") or []
+            ]
+            pages_data.append(
+                {
+                    "page_number": page_number,
+                    "text": parts["text"],
+                    "header_text": parts["header_text"],
+                    "footer_text": parts["footer_text"],
+                    "header_lines": parts["header_lines"],
+                    "footer_lines": parts["footer_lines"],
+                    "width": float(page.rect.width),
+                    "height": float(page.rect.height),
+                    "words": words,
+                    "blocks": blocks,
+                }
             )
-
-        pages_data.append(
-            {
-                "page_number": page_number,
-                "text": text,
-                "footer_text": footer_text,
-                "width": float(rect.width),
-                "height": float(rect.height),
-                "words": words,
-                "blocks": blocks,
-            }
-        )
-
-    doc.close()
+            page_units = []
+            for line, zone, _local_index in parts["unit_lines"]:
+                global_index = zone_counters[zone]
+                zone_counters[zone] += 1
+                page_units.append(_make_unit(page_number, line, zone, global_index))
+            units.extend(page_units)
+            full_text_parts.append(parts["text"])
+            global_char_offset += len(parts["text"]) + 1
+    finally:
+        doc.close()
 
     full_text = "\n".join(full_text_parts)
-
     if not full_text.strip():
         raise PdfHandlerError(
             f"PDF '{pdf_path}' не содержит текстового слоя (вероятно, отсканированный документ)."
@@ -179,6 +415,7 @@ def extract_text_and_coords(pdf_path: str) -> dict:
         "page_count": len(pages_data),
         "pages": pages_data,
         "full_text": full_text,
+        "units": units,
     }
 
 

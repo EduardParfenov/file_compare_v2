@@ -38,6 +38,19 @@ const state = {
   activePageB: 1,
   isScrolling: false, // защита от рекурсии при синхронном скроллинге
   scale: 1.0, // масштаб рендера страниц (1 PDF-пойнт = 1 пиксель canvas)
+  // Координаты всех слов панели по unit_id — якоря для линий (включая EQUAL).
+  anchorBoxes: { A: new Map(), B: new Map() },
+  arrowLayer: null, // один SVG-слой поверх обеих панелей
+  activeArrow: null, // {sourceEl, targetOp, counterpartId, anchorId, panelKey}
+  activeArrowKey: null, // ключ блока, показавшего линию (для toggle)
+  resizeObserver: null,
+};
+
+// Цвета операций для подсветки и линий (решение пользователя 2026-12-07).
+const OP_COLORS = {
+  MOVED: "#EAB308",
+  DELETE: "#EF4444",
+  INSERT: "#22C55E",
 };
 
 // -------------------- Инициализация --------------------
@@ -73,17 +86,35 @@ export function initApp() {
     comparePdfs(fileA.files[0], fileB.files[0]);
   });
 
-  //.scroll панелей
+  // Прокрутка панелей: синхронизация и пересчёт показанной линии.
   const panelA = document.getElementById("panelA");
   const panelB = document.getElementById("panelB");
 
-  panelA.addEventListener("scroll", () =>
-    syncScroll(panelA, panelB, "A")
-  );
-  panelB.addEventListener("scroll", () =>
-    syncScroll(panelB, panelA, "B")
-  );
+  panelA.addEventListener("scroll", () => {
+    syncScroll(panelA, panelB, "A");
+    scheduleArrowUpdate();
+  });
+  panelB.addEventListener("scroll", () => {
+    syncScroll(panelB, panelA, "B");
+    scheduleArrowUpdate();
+  });
 
+  // Клики по подсветке: линия для слов, навигация для строк колонтитулов.
+  for (const panelKey of ["A", "B"]) {
+    const container = document.getElementById(`canvasContainer${panelKey}`);
+    container.addEventListener("click", (event) =>
+      handleDiffClick(event, panelKey)
+    );
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hideArrow();
+  });
+  window.addEventListener("resize", scheduleArrowUpdate);
+  state.resizeObserver = new ResizeObserver(scheduleArrowUpdate);
+  state.resizeObserver.observe(panelA);
+  state.resizeObserver.observe(panelB);
+
+  ensureArrowLayer();
   bindAiPanel();
 
   statusBar.textContent = "Готово к загрузке двух PDF-файлов.";
@@ -112,10 +143,15 @@ async function comparePdfs(fileA, fileB) {
     }
 
     const result = await response.json();
+    // Новое сравнение сбрасывает линию, якоря и список колонтитулов.
+    hideArrow();
     state.diffResult = result;
     state.footerDiff = result.footer_diff || null;
+    state.headerDiffPages = result.header_diff_pages || [];
+    state.footerDiffPages = result.footer_diff_pages || [];
     state.coordsLeft = result.coords_left;
     state.coordsRight = result.coords_right;
+    state.anchorBoxes = { A: new Map(), B: new Map() };
     state.pageCountA = result.meta.page_count_a;
     state.pageCountB = result.meta.page_count_b;
 
@@ -125,9 +161,10 @@ async function comparePdfs(fileA, fileB) {
     await loadAndRenderPdf(fileA, "A");
     await loadAndRenderPdf(fileB, "B");
 
-    // Наносим diff на оба окна
+    // Наносим diff на оба окна (включая боксы целых строк колонтитулов)
     applyDiffToPanel("A");
     applyDiffToPanel("B");
+    renderHeaderFooterList();
 
     // Вставляем спейсеры для синхронизации скроллинга противоположных окон
     insertDiffSpacers();
@@ -232,22 +269,31 @@ async function renderPage(pdfDoc, pageNum, container, panelKey, renderedMap) {
  *
  * Возвращает обновлённое значение blockIdx для передачи на следующую страницу.
  *
- * Параметр otherDocText — основной текст другой версии (строка: все
- * страницы, без колонтитулов). Слова, которые уже есть в другой версии,
- * считаются перемещёнными, а не изменёнными: diff-метки DELETE/INSERT
- * на них подавляются (операция остаётся EQUAL) — при переносе текста
- * между страницами не должно быть ложных изменений.
+ * Операция берётся только от бэкенда: по ``unit_id`` для MOVED и по
+ * сквозным символьным диапазонах для DELETE/INSERT. Подавление по тексту
+ * слова (`otherDocText.includes`) удалено — оно скрывало реальные правки.
  *
- * @param {Array} words - слова страницы (с полями global_char_start, global_char_end, word)
- * @param {Array} blocks - блоки diff панели (с полями char_start, char_end, op)
+ * @param {Array} words - слова страницы (с полями global_char_start, global_char_end, unit_id)
+ * @param {Array} blocks - блоки diff панели (с полями char_start, char_end, op, unit_id)
  * @param {number} startBlockIdx - стартовый индекс блока (сквозной итератор)
- * @param {string} otherDocText - основной текст другой версии ("" — нет информации)
+ * @param {Map} movedByUnit - отображение unit_id -> блок MOVED
  * @returns {number} обновлённый blockIdx
  */
-function mapWordsToOps(words, blocks, startBlockIdx = 0, otherDocText = "") {
+function mapWordsToOps(words, blocks, startBlockIdx = 0, movedByUnit = new Map()) {
   let blockIdx = startBlockIdx;
 
   for (const w of words) {
+    // Слово без надёжного индекса не получает ложную подсветку.
+    if (w.global_char_start == null || w.global_char_end == null) continue;
+
+    // MOVED приоритетнее символьного diff: перенос — не DELETE и не INSERT.
+    const movedBlock = w.unit_id ? movedByUnit.get(w.unit_id) : null;
+    if (movedBlock) {
+      w.op = "MOVED";
+      w.block = movedBlock;
+      continue;
+    }
+
     const wordGlobalStart = w.global_char_start;
     const wordGlobalEnd = w.global_char_end;
     let wordOp = "EQUAL";
@@ -255,7 +301,8 @@ function mapWordsToOps(words, blocks, startBlockIdx = 0, otherDocText = "") {
     // Пропускаем блоки, которые заканчиваются до начала слова.
     while (
       blockIdx < blocks.length &&
-      blocks[blockIdx].char_end <= wordGlobalStart
+      (blocks[blockIdx].char_end == null ||
+        blocks[blockIdx].char_end <= wordGlobalStart)
     ) {
       blockIdx++;
     }
@@ -268,23 +315,15 @@ function mapWordsToOps(words, blocks, startBlockIdx = 0, otherDocText = "") {
       blocks[probeIdx].char_start < wordGlobalEnd
     ) {
       const block = blocks[probeIdx];
-      if (block.op !== "EQUAL") {
+      if (block.char_start == null) {
+        probeIdx++;
+        continue;
+      }
+      if (block.op === "DELETE" || block.op === "INSERT") {
         wordOp = block.op;
+        w.block = block;
       }
       probeIdx++;
-    }
-
-    // Перемещённый текст — не изменение: если текст слова есть в другой
-    // версии (в основном тексте другого документа), diff-метки на этом
-    // слове — артефакты перемещения между страницами, а не реальные
-    // изменения — и не подсвечиваем их.
-    if (
-      wordOp !== "EQUAL" &&
-      w.word &&
-      otherDocText &&
-      otherDocText.includes(w.word)
-    ) {
-      wordOp = "EQUAL";
     }
 
     w.op = wordOp;
@@ -294,81 +333,125 @@ function mapWordsToOps(words, blocks, startBlockIdx = 0, otherDocText = "") {
 }
 
 /**
- * Вернуть основной текст другого документа (все его страницы, без колонтитулов).
+ * Сопоставить строки потока колонтитула с блоками постраничного diff.
  *
- * Для панели "A" другой документ — версия Б (state.coordsRight), для панели
- * "B" — версия А (state.coordsLeft). Поле `text` страницы уже исключает
- * колонтитулы (фильтруется бэкендом при извлечении).
+ * Индексы строк и блоков считаются внутри одного потока (header/footer)
+ * на одной странице — так же, как индексы слов в основном тексте.
  *
- * @param {string} panelKey - "A" или "B"
- * @returns {string} Основной текст другой версии (конкатенация страниц).
+ * @param {Array} lines - строки ``header_lines`` / ``footer_lines`` страницы
+ * @param {Array} blocks - блоки ``header_diff_pages`` / ``footer_diff_pages``
+ * @returns {Array<{line: Object, op: string}>} Строки с назначенной операцией
  */
-function otherDocText(panelKey) {
-  const otherPages = panelKey === "A" ? state.coordsRight : state.coordsLeft;
-  return (otherPages?.pages || [])
-    .map((p) => p.text || "")
-    .join("");
+export function mapLinesToOps(lines, blocks) {
+  let blockIdx = 0;
+  const result = [];
+  for (const line of lines) {
+    const start = line.char_start;
+    const end = line.char_end;
+    let op = "EQUAL";
+    while (blockIdx < blocks.length && blocks[blockIdx].char_end <= start) {
+      blockIdx++;
+    }
+    let probe = blockIdx;
+    while (probe < blocks.length && blocks[probe].char_start < end) {
+      const candidate = blocks[probe].op;
+      if (candidate === "DELETE" || candidate === "INSERT") op = candidate;
+      probe++;
+    }
+    result.push({ line, op });
+  }
+  return result;
+}
+
+/**
+ * Собрать CSS-позицию бокса из PDF-координат (пунктов) для diff-слоя.
+ *
+ * @param {Array<number>} bbox - [x0, y0, x1, y1] в пунктах страницы
+ * @param {number} scale - масштаб рендера (сейчас 1.0)
+ * @returns {string} Строка стилей left/top/width/height
+ */
+function boxStyle(bbox, scale) {
+  const left = Math.round(bbox[0] * scale);
+  const top = Math.round(bbox[1] * scale);
+  const width = Math.round((bbox[2] - bbox[0]) * scale);
+  const height = Math.round((bbox[3] - bbox[1]) * scale);
+  return `left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
 }
 
 /**
  * Построить HTML-размещение слов на diff-слое для одной страницы одной панели.
  *
- * blockIdx — сквозной итератор по глобальному массиву блоков diffResult.
- * Он передаётся из applyDiffToPanel и возвращается обновлённым, чтобы
- * не сбрасываться в 0 на каждой странице.
- *
- * Генерация HTML сохраняет CSS-классы .diff-word.delete / .diff-word.insert /
- * .diff-word.equal, чтобы insertDiffSpacers мог находить селекторы
- * `.diff-word.delete` и `.diff-word.insert`, а текст EQUAL оставался
- * видимым (color: #111827 через .diff-word.equal).
+ * MOVED приходит от бэкенда через ``unit_id``: по нему слово получает жёлтый
+ * бокс и данные обоих концов переноса для линии. EQUAL не рендерится,
+ * но его bbox сохраняется в ``anchors`` как якорь для красных/зелёных линий.
  *
  * @param {number} pageNum - номер страницы (1-based)
  * @param {string} panelKey - "A" или "B"
  * @param {number} startBlockIdx - стартовый индекс блока (сквозной итератор)
- * @returns {{html: string, blockIdx: number}} HTML-разметка и обновлённый blockIdx
+ * @returns {{html: string, blockIdx: number, anchors: Map}} Разметка, итератор и якоря
  */
 function buildDiffWordsHtml(pageNum, panelKey, startBlockIdx = 0) {
   const coords = panelKey === "A" ? state.coordsLeft : state.coordsRight;
   const blocks = panelKey === "A"
     ? state.diffResult.left_panel.blocks
     : state.diffResult.right_panel.blocks;
-
   const pageInfo = coords.pages.find((p) => p.page_number === pageNum);
-  if (!pageInfo) return { html: "", blockIdx: startBlockIdx };
+  if (!pageInfo) return { html: "", blockIdx: startBlockIdx, anchors: new Map() };
 
-  const words = pageInfo.words.slice(); // копия, чтобы не мутировать исходное
-  // computeWordOffsets больше не нужен: глобальные индексы уже есть в словах
-  // из ответа бэкенда (global_char_start / global_char_end).
-  const endBlockIdx = mapWordsToOps(
-    words,
-    blocks,
-    startBlockIdx,
-    otherDocText(panelKey)
+  const words = pageInfo.words.slice();
+  const movedByUnit = new Map(
+    blocks
+      .filter((b) => b.op === "MOVED" && b.unit_id)
+      .map((b) => [b.unit_id, b])
   );
+  const endBlockIdx = mapWordsToOps(words, blocks, startBlockIdx, movedByUnit);
 
   const vp = state.renderedPagesA.get(pageNum) ||
              state.renderedPagesB.get(pageNum);
-  if (!vp) return { html: "", blockIdx: endBlockIdx };
+  if (!vp) return { html: "", blockIdx: endBlockIdx, anchors: new Map() };
 
-  // Масштаб координат слов: 1 PDF-пойнт = 1 пиксель canvas при state.scale=1.
-  // vp.viewport.width / 1 даёт ширину всей страницы в пунктах, а не коэффициент
-  // масштаба, что переносит текст за пределы экрана.
-  const scaleX = state.scale;
-  const scaleY = state.scale;
-
+  const anchors = new Map();
   let html = "";
   for (const w of words) {
-    // EQUAL не рендерится на diff-слое — текст уже нарисован на canvas подложкой pdf.js.
-    if (w.op === "EQUAL") continue;
-    const cls = `diff-word ${w.op === "DELETE" ? "delete" : "insert"}`;
-    const left = Math.round(w.x0 * scaleX);
-    const top = Math.round(w.y0 * scaleY);
-    const width = Math.round((w.x1 - w.x0) * scaleX);
-    const height = Math.round((w.y1 - w.y0) * scaleY);
-    // Пустой бокс подсветки без текстового contenuto — дублирование букв поверх canvas убирается.
-    html += `<div class="${cls}" style="left:${left}px;top:${top}px;width:${width}px;height:${height}px" title="${escapeHtml(w.op)}"></div>`;
+    const bbox = [w.x0, w.y0, w.x1, w.y1];
+    if (w.unit_id) anchors.set(w.unit_id, bbox.map((v) => v * state.scale));
+    if (!w.op || w.op === "EQUAL") continue;
+    const cls = w.op === "DELETE" ? "delete" : w.op === "INSERT" ? "insert" : "moved";
+    const block = w.block || {};
+    html += `<div class="diff-word ${cls}" data-op="${w.op}" data-unit-id="${escapeHtml(w.unit_id || "")}" data-source-unit-id="${escapeHtml(block.source_unit_id || "")}" data-target-unit-id="${escapeHtml(block.target_unit_id || "")}" data-source-anchor="${escapeHtml(block.source_anchor_id || "")}" data-target-anchor="${escapeHtml(block.target_anchor_id || "")}" data-target-offset-y="${Number(block.target_offset_y || 0)}" data-page-num="${pageNum}" data-panel="${panelKey}" style="${boxStyle(bbox, state.scale)}" title="${w.op}"></div>`;
   }
-  return { html, blockIdx: endBlockIdx };
+  return { html, blockIdx: endBlockIdx, anchors };
+}
+
+/**
+ * Построить боксы целых строк колонтитула на странице.
+ *
+ * Бокс покрывает весь bbox строки, использует обычные красный/зелёный цвета
+ * и не является источником линии — клик по нему только ведёт к странице.
+ *
+ * @param {number} pageNum - номер страницы (1-based)
+ * @param {string} panelKey - "A" или "B"
+ * @param {string} zone - поток: "header" или "footer"
+ * @returns {string} HTML-разметка боксов изменённых строк
+ */
+function buildDiffLinesHtml(pageNum, panelKey, zone) {
+  const coords = panelKey === "A" ? state.coordsLeft : state.coordsRight;
+  const pageInfo = coords.pages.find((p) => p.page_number === pageNum);
+  if (!pageInfo) return "";
+
+  const lines = (pageInfo[`${zone}_lines`] || []).map((line) => ({ ...line }));
+  const zonePages = state.diffResult[`${zone}_diff_pages`] || [];
+  const zonePage = zonePages.find((p) => p.page_number === pageNum);
+  const panelKeyName = panelKey === "A" ? "left_panel" : "right_panel";
+  const blocks = zonePage ? zonePage[panelKeyName].blocks : [];
+
+  let html = "";
+  for (const { line, op } of mapLinesToOps(lines, blocks)) {
+    if (op === "EQUAL") continue;
+    const cls = op === "DELETE" ? "delete" : "insert";
+    html += `<div class="diff-line ${cls}" data-stream="${zone}" data-op="${op}" data-page-num="${pageNum}" data-panel="${panelKey}" style="${boxStyle(line.bbox, state.scale)}" title="${op}"></div>`;
+  }
+  return html;
 }
 
 function escapeHtml(text) {
@@ -381,8 +464,8 @@ function escapeHtml(text) {
 }
 
 function applyDiffToPanel(panelKey) {
-  const renderedMap = panelKey === "A" ? state.renderedPagesA : state.renderedPagesB;
   const container = document.getElementById(`canvasContainer${panelKey}`);
+  const anchors = state.anchorBoxes[panelKey];
 
   // Сквозной итератор по глобальному массиву блоков diffResult.
   // Переносится между страницами — не сбрасывается в 0 в начале каждой.
@@ -393,15 +476,17 @@ function applyDiffToPanel(panelKey) {
     const pageNum = parseInt(pageWrap.dataset.pageNum, 10);
     const diffLayer = pageWrap.querySelector(".diff-layer");
 
-    const { html, blockIdx: nextBlockIdx } = buildDiffWordsHtml(
-      pageNum,
-      panelKey,
-      blockIdx
-    );
-    diffLayer.innerHTML = html;
+    const built = buildDiffWordsHtml(pageNum, panelKey, blockIdx);
+    for (const [unitId, bbox] of built.anchors) {
+      anchors.set(unitId, { pageNum, bbox });
+    }
+    diffLayer.innerHTML =
+      built.html +
+      buildDiffLinesHtml(pageNum, panelKey, "header") +
+      buildDiffLinesHtml(pageNum, panelKey, "footer");
 
     // Переносим обновлённый blockIdx на следующую страницу
-    blockIdx = nextBlockIdx;
+    blockIdx = built.blockIdx;
   });
 }
 
@@ -500,6 +585,195 @@ function insertSpacerForRun(targetLayer, run) {
   spacer.style.overflow = "visible";
 
   targetLayer.appendChild(spacer);
+}
+
+// -------------------- Линии и список колонтитулов --------------------
+
+let arrowFrame = 0;
+
+/** Создать единственный SVG-слой поверх обеих панелей сравнения. */
+function ensureArrowLayer() {
+  if (state.arrowLayer) return;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.classList.add("arrow-layer");
+  // Треугольные наконечники не нужны: это просто цветная кривая.
+  document.querySelector("main").appendChild(svg);
+  state.arrowLayer = svg;
+}
+
+/** Скрыть линию и сбросить ключ активного блока (toggle). */
+function hideArrow() {
+  if (state.arrowLayer) {
+    state.arrowLayer.querySelectorAll("path.arrow-path").forEach((p) => p.remove());
+  }
+  state.activeArrow = null;
+  state.activeArrowKey = null;
+}
+
+/** Перевести координаты якоря панели в экранные координаты. */
+function anchorClientCenter(panelKey, unitId) {
+  const anchor = state.anchorBoxes[panelKey].get(unitId);
+  if (!anchor) return null;
+  const renderedMap = panelKey === "A" ? state.renderedPagesA : state.renderedPagesB;
+  const entry = renderedMap.get(anchor.pageNum);
+  if (!entry) return null;
+  const rect = entry.diffLayer.getBoundingClientRect();
+  return {
+    x: rect.left + (anchor.bbox[0] + anchor.bbox[2]) / 2,
+    y: rect.top + (anchor.bbox[1] + anchor.bbox[3]) / 2,
+  };
+}
+
+/** Найти экранную точку цели линии для активного блока. */
+function findArrowTarget() {
+  const active = state.activeArrow;
+  if (!active) return null;
+
+  if (active.op === "MOVED" && active.counterpartId) {
+    const selector = `.diff-word.moved[data-unit-id="${CSS.escape(active.counterpartId)}"]`;
+    const el = document.querySelector(selector);
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+  }
+  if (active.anchorId) {
+    const point = anchorClientCenter(active.targetPanelKey, active.anchorId);
+    if (point) return { x: point.x, y: point.y + active.offsetY };
+  }
+  // Якорь не найден: верх первой страницы противоположной панели.
+  const renderedMap = active.targetPanelKey === "A"
+    ? state.renderedPagesA
+    : state.renderedPagesB;
+  const entry = renderedMap.get(1);
+  if (!entry) return null;
+  const rect = entry.diffLayer.getBoundingClientRect();
+  return { x: rect.left + rect.width / 2, y: rect.top + 20 };
+}
+
+/** Нарисовать кубическую Безье по формуле из D3 (гауссоподобная S-кривая). */
+function renderArrow(target) {
+  const active = state.activeArrow;
+  if (!active || !state.arrowLayer) return;
+  const svgRect = state.arrowLayer.getBoundingClientRect();
+  const sourceRect = active.sourceEl.getBoundingClientRect();
+  const x1 = sourceRect.left + sourceRect.width / 2 - svgRect.left;
+  const y1 = sourceRect.top + sourceRect.height / 2 - svgRect.top;
+  const x2 = target.x - svgRect.left;
+  const y2 = target.y - svgRect.top;
+  const sign = x2 >= x1 ? 1 : -1;
+  const dx = Math.min(Math.max(Math.abs(x2 - x1) * 0.45, 40), 180) * sign;
+  const r = (value) => Math.round(value);
+  const d = `M ${r(x1)} ${r(y1)} C ${r(x1 + dx)} ${r(y1)} ${r(x2 - dx)} ${r(y2)} ${r(x2)} ${r(y2)}`;
+
+  state.arrowLayer.querySelectorAll("path.arrow-path").forEach((p) => p.remove());
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("class", "arrow-path");
+  path.setAttribute("d", d);
+  path.setAttribute("stroke", OP_COLORS[active.op]);
+  path.setAttribute("stroke-width", "3");
+  path.setAttribute("fill", "none");
+  state.arrowLayer.appendChild(path);
+}
+
+/** Показать линию; если цель не видна — сначала прокрутить панель к ней. */
+function showArrow() {
+  const active = state.activeArrow;
+  if (!active) return;
+  const target = findArrowTarget();
+  if (!target) return;
+  const panel = document.getElementById(`panel${active.targetPanelKey}`);
+  const rect = panel.getBoundingClientRect();
+  if (target.y < rect.top || target.y > rect.bottom) {
+    panel.scrollTop += target.y - (rect.top + rect.height / 2);
+    requestAnimationFrame(() => {
+      const next = findArrowTarget();
+      if (next) renderArrow(next);
+    });
+    return;
+  }
+  renderArrow(target);
+}
+
+/** Пересчёт линии на скролле/resize с троттлингом через requestAnimationFrame. */
+function scheduleArrowUpdate() {
+  if (!state.activeArrow || arrowFrame) return;
+  arrowFrame = requestAnimationFrame(() => {
+    arrowFrame = 0;
+    const target = findArrowTarget();
+    if (target) renderArrow(target);
+  });
+}
+
+/**
+ * Обработать клик по подсветке: toggle линии или навигация по колонтитулу.
+ *
+ * @param {Event} event - Событие клика в контейнере страницы
+ * @param {string} panelKey - Панель, в которой произошёл клик
+ */
+function handleDiffClick(event, panelKey) {
+  const el = event.target.closest(".diff-word, .diff-line");
+  if (!el) return;
+  if (el.classList.contains("diff-line")) {
+    hideArrow();
+    scrollToPage(panelKey, Number(el.dataset.pageNum));
+    return;
+  }
+  const op = el.dataset.op;
+  if (op !== "DELETE" && op !== "INSERT" && op !== "MOVED") return;
+  const key = `${panelKey}|${op}|${el.dataset.unitId}`;
+  if (state.activeArrowKey === key) {
+    hideArrow();
+    return;
+  }
+  state.activeArrowKey = key;
+  const targetPanelKey = panelKey === "A" ? "B" : "A";
+  state.activeArrow = {
+    sourceEl: el,
+    panelKey,
+    targetPanelKey,
+    op,
+    counterpartId: op === "MOVED"
+      ? (panelKey === "A" ? el.dataset.targetUnitId : el.dataset.sourceUnitId)
+      : null,
+    anchorId: op === "MOVED"
+      ? null
+      : (panelKey === "A" ? el.dataset.targetAnchor : el.dataset.sourceAnchor),
+    offsetY: Number(el.dataset.targetOffsetY || 0),
+  };
+  showArrow();
+}
+
+/** Заполнить блок «Изменения в колонтитулах» списком страниц и текстом. */
+function renderHeaderFooterList() {
+  const list = document.getElementById("headerFooterList");
+  if (!list) return;
+  list.innerHTML = "";
+  const zones = [
+    ["header", state.headerDiffPages || []],
+    ["footer", state.footerDiffPages || []],
+  ];
+  for (const [zone, pages] of zones) {
+    for (const page of pages) {
+      const blocks = [
+        ...page.left_panel.blocks,
+        ...page.right_panel.blocks,
+      ].filter((block) => block.op !== "EQUAL" && block.text);
+      if (blocks.length === 0) continue;
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "hf-item";
+      const label = zone === "header" ? "Верх" : "Низ";
+      const text = blocks.map((block) => block.text.trim()).join(" → ").slice(0, 60);
+      item.textContent = `${label}, стр. ${page.page_number}: ${text}`;
+      item.addEventListener("click", () => {
+        scrollToPage("A", page.page_number);
+        scrollToPage("B", page.page_number);
+      });
+      list.appendChild(item);
+    }
+  }
 }
 
 // -------------------- Синхронный скроллинг (lock-step) --------------------

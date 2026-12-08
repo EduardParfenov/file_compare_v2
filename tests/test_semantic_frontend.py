@@ -1,8 +1,8 @@
 """Тесты-спецификации для этапа 4 плана `fix-diff-semantics`.
 
 Используют реальный `static/app.js` в браузере через Playwright — не Python-порт.
-Проверяют MOVED-подсветку, гаусовские стрелки по нажатию и toggle, боксы
-целых строк колонтитулов без стрелок, список колонтитулов и привязку стрелки
+Проверяют MOVED-подсветку, гаусовские линии по нажатию и toggle, боксы
+целых строк колонтитулов без линий, список колонтитулов и привязку линии
 при изменении размера окна. Тесты написаны до реализации и должны быть
 красными на текущем коде.
 """
@@ -93,12 +93,12 @@ def test_moved_block_is_rendered_with_yellow_style(
 def test_arrow_appears_on_click_and_hides_on_second_click(
     browser_page, delete_pdfs: list[str]
 ) -> None:
-    """Клик по DELETE показывает стрелку, повторный клик её скрывает."""
+    """Клик по DELETE показывает линию, повторный клик её скрывает."""
     page, _ = browser_page
     _compare(page, delete_pdfs[0], delete_pdfs[1])
 
     deleted = page.locator(".diff-layer .diff-word.delete")
-    assert deleted.count() >= 1, "Ожидался блок DELETE для проверки стрелки"
+    assert deleted.count() >= 1, "Ожидался блок DELETE для проверки линии"
     deleted.first.dispatch_event("click")
     assert page.locator("svg.arrow-layer path").count() == 1
 
@@ -109,7 +109,7 @@ def test_arrow_appears_on_click_and_hides_on_second_click(
 def test_footer_line_box_exists_and_has_no_arrow(
     browser_page, semantic_pdfs: list[str]
 ) -> None:
-    """Колонтитул подсвечивается целой строкой и не даёт стрелки."""
+    """Колонтитул подсвечивается целой строкой и не даёт линии."""
     page, _ = browser_page
     _compare(page, semantic_pdfs[0], semantic_pdfs[1])
 
@@ -131,7 +131,7 @@ def test_header_footer_list_is_kept(browser_page, semantic_pdfs: list[str]) -> N
 
 
 def test_arrow_keeps_target_after_resize(browser_page, delete_pdfs: list[str]) -> None:
-    """После изменения размера окна стрелка остаётся привязана к цели."""
+    """После изменения размера окна линия остаётся привязана к цели."""
     page, _ = browser_page
     _compare(page, delete_pdfs[0], delete_pdfs[1])
 

@@ -72,8 +72,9 @@ file_compare_v2/
 ├── input/               # 🔒 ПРИВАТНАЯ пользовательская папка (игнорируется)
 ├── services/
 │   ├── __init__.py      # Пакет сервисов приложения
-│   ├── pdf_handler.py   # PyMuPDF: текст + координаты, рендер в PNG
-│   ├── diff_engine.py   # Git Split Diff: EQUAL/INSERT/DELETE
+│   ├── pdf_handler.py   # PyMuPDF: текст + координаты, потоки зон, юниты, рендер в PNG
+│   ├── diff_engine.py   # Git Split Diff: EQUAL/INSERT/DELETE/MOVED, diff зон
+│   ├── alignment.py     # Выравнивание юнитов (LCS, MODIFIED, MOVED)
 │   └── vllm_client.py   # Асинхронный клиент vLLM со стримингом
 ├── static/
 │   ├── index.html       # UI: 2 панели Split Diff + боковая панель ИИ
@@ -498,14 +499,16 @@ Planning-артефакты хранятся в `openspec/changes/<имя-изм
 
 ### Бэкенд (`main.py`)
 - `GET /api/v1/health` — проверка работоспособности.
-- `POST /api/v1/compare` — приём двух PDF, возврат JSON diff.
+- `POST /api/v1/compare` — приём двух PDF, возврат JSON diff: панели, координаты,
+  потоки колонтитулов и согласованная сводка.
 - `POST /api/v1/analyze` — потоковый ИИ-анализ (SSE).
 - `POST /api/v1/ai-report-page` — ИИ-отчёт по странице (изображение + промпт → vLLM).
 - Статика: `/static/...`
 
 ### Сервисы
-- `services/pdf_handler.py` — `extract_text_and_coords()` (возвращает `dict` с ключами `page_count`, `pages`, `full_text`), `render_page_to_png()`. Ошибка `PdfHandlerError` при отсутствии текстового слоя.
-- `services/diff_engine.py` — `compute_diff()`, `compute_diff_with_coords()` (используется в `/api/v1/compare`). Левая панель: `EQUAL` + `DELETE`. Правая: `EQUAL` + `INSERT`.
+- `services/pdf_handler.py` — `extract_text_and_coords()` (возвращает `dict` с ключами `page_count`, `pages` (`text`, `header_text`, `footer_text`, `header_lines`, `footer_lines`, `words`, `blocks`), `full_text`, `units`), `render_page_to_png()`. Три независимых потока: `main`, `header`, `footer`; зоны по 40 pt и порог повторяемости 3 страницы с нормализацией цифр в шаблоне строки. Юнит несёт `text_index` — порядок в текстовом потоке. Ошибка `PdfHandlerError` при отсутствии текстового слоя.
+- `services/alignment.py` — `align_units(units_a, units_b)`: `EQUAL`, `MODIFIED`, `INSERT`, `DELETE`, `MOVED`. `MOVED` ставится при другом `text_index` в тексте; геометрический сдвиг bbox при том же порядке — `EQUAL`; при неоднозначных дублях `MOVED` не ставится.
+- `services/diff_engine.py` — `compute_diff()`, `compute_diff_with_coords()` (с опциональным выравниванием) и `compute_zone_diff()` (агрегированный и постраничный diff зон). Левая панель: `EQUAL` + `DELETE` + источник `MOVED`. Правая: `EQUAL` + `INSERT` + приёмник `MOVED`. `summary` сохраняет `equal_chars`/`inserted_chars`/`deleted_chars` и добавляет `moved_chars`/`header_footer_chars`.
 - `services/vllm_client.py` — `VllmClient.stream_analysis()` (текстовый промпт), `VllmClient.stream_analysis_with_image()` (промпт + изображение страницы в Base64). Ошибка `VllmClientError` → HTTP 502.
 
 ### Конфигурация (`config.py`)
