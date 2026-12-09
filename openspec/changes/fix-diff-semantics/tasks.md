@@ -45,15 +45,39 @@
 ## 6. Приёмка и архивация
 
 - [ ] 6.1 Создать ветку от `main`, закоммитить код, тесты и артефакты, открыть pull request. Действия с git — только с явного разрешения пользователя (§8 AGENTS.md). Проверка: PR создан, видна автоматическая проверка `pytest`.
+  - Локальные факты (2026-12-08): ветка `docs/fix-diff-semantics` от `main`, коммит `56e9aa9` с кодом, тестами и артефактами; `pytest -q` — 122 passed; `ruff check`/`ruff format --check` — чисто. Pull request по указанию пользователя **не открывался**, поэтому задача остаётся открытой.
 - [ ] 6.2 Подтвердить приёмку фактами (PR, прогон CI, локальный `pytest -q`), закрыть задачи 6.1–6.2 и синхронизировать дельту; архивировать change **в том же pull request** до слияния, по каноническому порядку §10 AGENTS.md. Проверка: в `tasks.md` зафиксированы факты, `openspec list` не показывает активных change'ов.
+  - Локальные факты (2026-12-08): дельта синхронизирована в `openspec/specs/pdf-hybrid-comparison/spec.md`; `openspec validate fix-diff-semantics --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed; `pytest -q` — 122 passed. Фактов PR и CI нет, архивация не выполнялась — по требованию `change-lifecycle` задача остаётся открытой до подтверждения на стороне GitHub.
 
-## 7. Уточнения после проверки в браузере (2026-12-08) — не реализовано
+## 7. Уточнения после проверки в браузере (2026-12-08)
 
-Задачи добавляются под раздел 11 `PLAN-fix-diff-semantics.md`. Все остаются открытыми до отдельного разрешения на изменение кода; задачи 6.1–6.2 закрываются только по фактам PR/CI.
+Задачи добавляются под раздел 11 `PLAN-fix-diff-semantics.md`. Закрыты по локальным фактам; задачи 6.1–6.2 остаются открытыми до фактов PR/CI.
 
-- [ ] 7.1 В `services/pdf_handler.py` добавить юниту `text_index` (порядковый индекс в текстовом потоке); в `services/alignment.py` считать `EQUAL` при том же `text_index` независимо от bbox, `MOVED` — только при другом индексе в тексте. Проверка: `tests/test_followup_semantics.py::test_geometric_shift_is_not_moved` и `::test_geometric_shift_has_no_yellow_boxes` зелёные.
-- [ ] 7.2 В `static/app.js` удалить `<marker>`/`<polygon>` и `marker-end`, оставить кривую Безье шириной 3 px и цвета операций. Проверка: `::test_arrows_have_no_triangle_markers` зелёный.
-- [ ] 7.3 Сохранить зоны 40 pt и порог 3 страницы, но считать повторяемость колонтитулов по шаблону с нормализацией цифр (`Page #`); убрать `outline` у `.diff-line`. Проверка: `::test_unique_page_number_footers_are_recognized` зелёный.
-- [ ] 7.4 Сохранить список «Изменения в колонтитулах» в AI-панели и обеспечивать его наполнение при изменённых номерах страниц; клик по строке ведёт к странице без линии. Проверка: `::test_multipage_footer_changes_are_visible_in_ui` зелёный.
-- [ ] 7.5 В `static/styles.css` удалить `outline: 1px solid var(--diff-moved)` у `.diff-word.moved`, сохранить `rgba(234, 179, 8, 0.30)` и `#EAB308`. Проверка: `::test_moved_box_has_no_outline` зелёный.
-- [ ] 7.6 Сверить артефакты change'а и главную спецификацию с тестами раздела 7; `openspec validate fix-diff-semantics --strict` и `openspec validate --specs` зелёные. Проверка: все 6 тестов `tests/test_followup_semantics.py` зелёные, полный `pytest -q` зелёный.
+- [x] 7.1 В `services/pdf_handler.py` добавлен `text_index` (порядковый индекс в текстовом потоке); в `services/alignment.py` `EQUAL` считается при том же индексе независимо от bbox, `MOVED` — только при другом индексе в тексте.
+  - Выполнено: `test_geometric_shift_is_not_moved` и `test_geometric_shift_has_no_yellow_boxes` зелёные; защитные `test_moved_unit_is_classified` и `test_moved_block_is_rendered_with_yellow_style` остались зелёными (настоящий перенос по-прежнему `MOVED`).
+- [x] 7.2 В `static/app.js` удалены `<marker>`/`<polygon>` и `marker-end`, осталась кривая Безье шириной 3 px и цвета операций.
+  - Выполнено: `node --check static/app.js` — OK; `test_arrows_have_no_triangle_markers` зелёный (`marker-end` отсутствует, `<marker>`/`<polygon>` — 0).
+- [x] 7.3 Сохранены зоны 40 pt и порог 3 страницы, повторяемость колонтитулов считается по шаблону с нормализацией цифр (`Page #`); `outline` у `.diff-line` удалён.
+  - Выполнено: `test_unique_page_number_footers_are_recognized` и `test_multipage_footer_changes_are_visible_in_ui` зелёные; в UI `footer_text` заполнен на всех 4 страницах.
+- [x] 7.4 Список «Изменения в колонтитулах» сохранён в AI-панели и наполняется при изменённых номерах страниц; клик по строке ведёт к странице без цветной кривой.
+  - Выполнено: `test_multipage_footer_changes_are_visible_in_ui` зелёный; в интерфейсе зафиксирована запись «Низ, стр. 4: 4 → 9», после клика `<path>` — 0.
+- [x] 7.5 В `static/styles.css` удалён `outline: 1px solid var(--diff-moved)` у `.diff-word.moved`, сохранены `rgba(234, 179, 8, 0.30)` и `#EAB308`.
+  - Выполнено: `test_moved_box_has_no_outline` зелёный (`outlineStyle == "none"`, фон сохранён).
+- [x] 7.6 Артефакты change'а и главная спецификация сверены с тестами раздела 7.
+  - Выполнено: `pytest -q tests/test_followup_semantics.py` — 6 passed; `pytest -q` — 122 passed; `ruff check .` / `ruff format --check .` — чисто; `openspec validate fix-diff-semantics --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed.
+  - Позже уточнено разделом 8: критерий `text_index` оказался нестабильным; он сохранён как диагностическое поле, но больше не определяет `MOVED`.
+
+## 8. Повторный анализ на реальных PDF (2026-12-08/09)
+
+Задачи добавляются под раздел 12 `PLAN-fix-diff-semantics.md` и уточнение D9 `design.md`. Закрыты по локальным фактам 2026-12-09.
+
+- [x] 8.1 Добавлены синтетические тесты `tests/test_context_moved_semantics.py` на сдвиг индекса из-за разного разбиения строк, правку соседей, смену страницы и перенос с правкой; тесты не читают `input/`.
+  - Выполнено: до реализации 6 failed по ожидаемым причинам; после реализации 6 passed.
+- [x] 8.2 В `services/alignment.py` добавлены `_context_window()` и `_same_context()`: зона, номер страницы и хеши соседей до/после в радиусе 3; одного общего хеша достаточно; односторонняя граница и другая страница дают `MOVED`; единое правило для `EQUAL`/`MODIFIED` и `MOVED` с внутренним diff; `text_index` и bbox убраны из решения.
+  - Выполнено: на реальных PDF `MOVED` 942 → 34, на 3 листе 42 → 0; тест взаимного переноса остался зелёным.
+- [x] 8.3 `text_index` сохранён в юните как диагностическое поле; описание в `AGENTS.md` §14 обновлено.
+  - Выполнено: `test_line_split_shifts_index_but_keeps_text_equal` проверяет, что поле есть и индексы различаются, но операция `EQUAL`.
+- [x] 8.4 Обновлены `design.md` (D9), дельта- и главная спецификация, `AGENTS.md`, backlog-документы и план под итоговый критерий.
+  - Выполнено: `tests/test_docs_consistency.py` и `tests/test_followup_docs_consistency.py` — 11 passed.
+- [x] 8.5 Полный набор проверок пройден.
+  - Выполнено: `pytest -q` — 128 passed; `ruff check .` / `ruff format --check .` — чисто; `openspec validate fix-diff-semantics --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed.

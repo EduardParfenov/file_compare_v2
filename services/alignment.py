@@ -19,6 +19,8 @@ from typing import Any
 
 #: Порог нечёткого подобия текста для ``MODIFIED`` / ``MOVED`` с правкой.
 FUZZY_THRESHOLD: float = 0.6
+#: Радиус поиска общего текстового якоря, если соседи не совпали.
+CONTEXT_RADIUS: int = 3
 
 
 @dataclass
@@ -77,15 +79,42 @@ def _item(
     )
 
 
-def _same_position(source: dict, target: dict) -> bool:
-    """Сравнить позицию фрагмента в текстовом потоке, а не его bbox.
+def _context_window(units: list[dict], index: int, side: str) -> set[str]:
+    """Вернуть хеши соседних юнитов с одной стороны от заданного."""
+    if side == "before":
+        start = max(0, index - CONTEXT_RADIUS)
+        neighbors = units[start:index]
+    else:
+        neighbors = units[index + 1 : index + 1 + CONTEXT_RADIUS]
+    return {unit["text_hash"] for unit in neighbors}
 
-    Геометрический сдвиг bbox при том же порядке следования текста —
-    не перемещение: такие юниты остаются ``EQUAL``.
+
+def _same_context(units_a: list[dict], i: int, units_b: list[dict], j: int) -> bool:
+    """Сравнить текстовое окружение юнитов в двух версиях.
+
+    Учитываются зона, номер страницы и хеши соседей до/после в радиусе
+    ``CONTEXT_RADIUS``. bbox и ``text_index`` не участвуют: разное разбиение
+    строк и смещение вёрстки не являются перемещением текста.
     """
-    return source.get("zone", "main") == target.get("zone", "main") and source.get(
-        "text_index"
-    ) == target.get("text_index")
+    source, target = units_a[i], units_b[j]
+    if source.get("zone", "main") != target.get("zone", "main"):
+        return False
+    if source.get("page_no") != target.get("page_no"):
+        return False
+    matched = False
+    has_neighbors = False
+    for side in ("before", "after"):
+        hashes_a = _context_window(units_a, i, side)
+        hashes_b = _context_window(units_b, j, side)
+        if hashes_a or hashes_b:
+            has_neighbors = True
+        # Односторонняя граница — признак смены позиции в тексте.
+        if bool(hashes_a) != bool(hashes_b):
+            return False
+        if hashes_a and hashes_b and (hashes_a & hashes_b):
+            matched = True
+    # Если соседей нет ни в одной версии, фрагмент считается тем же.
+    return matched or not has_neighbors
 
 
 def _inner_diff(source: dict, target: dict) -> dict:
@@ -101,17 +130,20 @@ def _fuzzy(source: dict, target: dict) -> float:
 
 
 def _same_hash_item(
-    source: dict,
-    target: dict,
+    units_a: list[dict],
+    i: int,
+    units_b: list[dict],
+    j: int,
     counts_a: Counter[str],
     counts_b: Counter[str],
 ) -> list[dict]:
     """Сопоставить юниты с одинаковым хешем, не ставя MOVED при дублях."""
+    source, target = units_a[i], units_b[j]
     text_hash = source["text_hash"]
     # Разное число вхождений — дубли неоднозначны, MOVED не ставится.
     if counts_a[text_hash] != counts_b[text_hash]:
         return [_item("DELETE", source, None), _item("INSERT", None, target)]
-    if source["unit_id"] == target["unit_id"] or _same_position(source, target):
+    if source["unit_id"] == target["unit_id"] or _same_context(units_a, i, units_b, j):
         return [_item("EQUAL", source, target)]
     if counts_a[text_hash] == 1:
         return [_item("MOVED", source, target)]
@@ -119,12 +151,15 @@ def _same_hash_item(
     return [_item("DELETE", source, None), _item("INSERT", None, target)]
 
 
-def _replace_items(source: dict, target: dict) -> list[dict]:
+def _replace_items(
+    units_a: list[dict], i: int, units_b: list[dict], j: int
+) -> list[dict]:
     """Сопоставить юниты в блоке замены: MODIFIED или MOVED с правкой."""
+    source, target = units_a[i], units_b[j]
     if source["zone"] != target["zone"] or _fuzzy(source, target) < FUZZY_THRESHOLD:
         return [_item("DELETE", source, None), _item("INSERT", None, target)]
     diff = _inner_diff(source, target)
-    op = "MODIFIED" if _same_position(source, target) else "MOVED"
+    op = "MODIFIED" if _same_context(units_a, i, units_b, j) else "MOVED"
     return [_item(op, source, target, diff)]
 
 
@@ -135,23 +170,25 @@ def _leftover_moves(
     used_b: set[int],
 ) -> list[dict]:
     """Найти однозначные MOVED среди не сопоставленных юнитов."""
-    left: dict[str, list[dict]] = {}
-    right: dict[str, list[dict]] = {}
+    left: dict[str, list[tuple[int, dict]]] = {}
+    right: dict[str, list[tuple[int, dict]]] = {}
     for index, unit in enumerate(units_a):
         if index not in used_a:
-            left.setdefault(unit["text_hash"], []).append(unit)
+            left.setdefault(unit["text_hash"], []).append((index, unit))
     for index, unit in enumerate(units_b):
         if index not in used_b:
-            right.setdefault(unit["text_hash"], []).append(unit)
+            right.setdefault(unit["text_hash"], []).append((index, unit))
 
     items: list[dict] = []
     for text_hash, sources in left.items():
         targets = right.get(text_hash, [])
         if len(sources) != 1 or len(targets) != 1:
             continue
-        if _same_position(sources[0], targets[0]):
+        index_a, source = sources[0]
+        index_b, target = targets[0]
+        if _same_context(units_a, index_a, units_b, index_b):
             continue
-        items.append(_item("MOVED", sources[0], targets[0]))
+        items.append(_item("MOVED", source, target))
     return items
 
 
@@ -168,11 +205,13 @@ def _with_defaults(units: list[dict]) -> list[dict]:
 
 
 def align_units(units_a: list[dict], units_b: list[dict]) -> list[dict[str, Any]]:
-    """Выровнять юниты двух версий по хешам текста и позициям.
+    """Выровнять юниты двух версий по хешам и текстовому окружению.
 
     Сначала используется LCS по ``text_hash`` (через ``SequenceMatcher``),
     затем нечёткое сопоставление блоков замены и, наконец, поиск
-    однозначных перемещений среди оставшихся юнитов.
+    однозначных перемещений среди оставшихся юнитов. Решение о переносе
+    принимается по окружению текста и номеру страницы, а не по bbox
+    или ``text_index``.
 
     Args:
         units_a: Юниты исходной версии из ``pdf_handler``.
@@ -201,14 +240,14 @@ def align_units(units_a: list[dict], units_b: list[dict]) -> list[dict[str, Any]
             for offset in range(end_a - start_a):
                 i, j = start_a + offset, start_b + offset
                 items.extend(
-                    _same_hash_item(units_a[i], units_b[j], counts_a, counts_b)
+                    _same_hash_item(units_a, i, units_b, j, counts_a, counts_b)
                 )
                 used_a.add(i)
                 used_b.add(j)
         elif tag == "replace":
             for offset in range(min(end_a - start_a, end_b - start_b)):
                 i, j = start_a + offset, start_b + offset
-                items.extend(_replace_items(units_a[i], units_b[j]))
+                items.extend(_replace_items(units_a, i, units_b, j))
                 used_a.add(i)
                 used_b.add(j)
         # Блоки delete/insert оставляем неразмеченными: среди них могут

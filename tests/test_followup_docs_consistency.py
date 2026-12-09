@@ -72,9 +72,14 @@ def test_scenario_covered_in_both_specs(test_name: str, scenario: str) -> None:
 def test_plan_tasks_design_and_proposal_updated() -> None:
     """План, чек-лист, design и proposal содержат уточнения 2026-12-08."""
     assert "## 11. Уточнения после проверки в браузере" in _text(PLAN)
+    assert "## 12. Повторный анализ на реальных PDF" in _text(PLAN)
     assert "## 7. Уточнения после проверки в браузере" in _text(TASKS)
+    assert "## 8. Повторный анализ на реальных PDF" in _text(TASKS)
     assert "## Уточнения после проверки в браузере (2026-12-08" in _text(DESIGN)
+    assert "### D9. Отказ от `text_index` как критерия `MOVED`" in _text(DESIGN)
     assert "### Уточнения после проверки в браузере (2026-12-08" in _text(PROPOSAL)
     tasks_text = _text(TASKS)
     for number in range(1, 7):
-        assert f"- [ ] 7.{number}" in tasks_text
+        assert f"- [x] 7.{number}" in tasks_text
+    for number in range(1, 6):
+        assert f"- [x] 8.{number}" in tasks_text
