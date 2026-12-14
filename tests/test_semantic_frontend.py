@@ -123,11 +123,11 @@ def test_footer_line_box_exists_and_has_no_arrow(
 
 
 def test_header_footer_list_is_kept(browser_page, semantic_pdfs: list[str]) -> None:
-    """Список «Изменения в колонтитулах» остаётся в интерфейсе."""
+    """Список «Изменения в колонтитулах» удалён из интерфейса."""
     page, _ = browser_page
     _compare(page, semantic_pdfs[0], semantic_pdfs[1])
 
-    assert page.get_by_text("Изменения в колонтитулах").count() >= 1
+    assert page.get_by_text("Изменения в колонтитулах").count() == 0
 
 
 def test_arrow_keeps_target_after_resize(browser_page, delete_pdfs: list[str]) -> None:

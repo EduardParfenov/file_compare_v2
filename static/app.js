@@ -29,7 +29,6 @@ const state = {
   pageCountA: 0,
   pageCountB: 0,
   diffResult: null,
-  footerDiff: null,
   coordsLeft: null,
   coordsRight: null,
   renderedPagesA: new Map(), // pageNum -> {canvas, container, diffLayer}
@@ -146,9 +145,6 @@ async function comparePdfs(fileA, fileB) {
     // Новое сравнение сбрасывает линию, якоря и список колонтитулов.
     hideArrow();
     state.diffResult = result;
-    state.footerDiff = result.footer_diff || null;
-    state.headerDiffPages = result.header_diff_pages || [];
-    state.footerDiffPages = result.footer_diff_pages || [];
     state.coordsLeft = result.coords_left;
     state.coordsRight = result.coords_right;
     state.anchorBoxes = { A: new Map(), B: new Map() };
@@ -164,7 +160,6 @@ async function comparePdfs(fileA, fileB) {
     // Наносим diff на оба окна (включая боксы целых строк колонтитулов)
     applyDiffToPanel("A");
     applyDiffToPanel("B");
-    renderHeaderFooterList();
 
     // Вставляем спейсеры для синхронизации скроллинга противоположных окон
     insertDiffSpacers();
@@ -333,37 +328,6 @@ function mapWordsToOps(words, blocks, startBlockIdx = 0, movedByUnit = new Map()
 }
 
 /**
- * Сопоставить строки потока колонтитула с блоками постраничного diff.
- *
- * Индексы строк и блоков считаются внутри одного потока (header/footer)
- * на одной странице — так же, как индексы слов в основном тексте.
- *
- * @param {Array} lines - строки ``header_lines`` / ``footer_lines`` страницы
- * @param {Array} blocks - блоки ``header_diff_pages`` / ``footer_diff_pages``
- * @returns {Array<{line: Object, op: string}>} Строки с назначенной операцией
- */
-export function mapLinesToOps(lines, blocks) {
-  let blockIdx = 0;
-  const result = [];
-  for (const line of lines) {
-    const start = line.char_start;
-    const end = line.char_end;
-    let op = "EQUAL";
-    while (blockIdx < blocks.length && blocks[blockIdx].char_end <= start) {
-      blockIdx++;
-    }
-    let probe = blockIdx;
-    while (probe < blocks.length && blocks[probe].char_start < end) {
-      const candidate = blocks[probe].op;
-      if (candidate === "DELETE" || candidate === "INSERT") op = candidate;
-      probe++;
-    }
-    result.push({ line, op });
-  }
-  return result;
-}
-
-/**
  * Собрать CSS-позицию бокса из PDF-координат (пунктов) для diff-слоя.
  *
  * @param {Array<number>} bbox - [x0, y0, x1, y1] в пунктах страницы
@@ -414,7 +378,21 @@ function buildDiffWordsHtml(pageNum, panelKey, startBlockIdx = 0) {
   let html = "";
   for (const w of words) {
     const bbox = [w.x0, w.y0, w.x1, w.y1];
-    if (w.unit_id) anchors.set(w.unit_id, bbox.map((v) => v * state.scale));
+    if (w.unit_id) {
+      const scaled = bbox.map((v) => v * state.scale);
+      const prev = anchors.get(w.unit_id);
+      anchors.set(
+        w.unit_id,
+        prev
+          ? [
+              Math.min(prev[0], scaled[0]),
+              Math.min(prev[1], scaled[1]),
+              Math.max(prev[2], scaled[2]),
+              Math.max(prev[3], scaled[3]),
+            ]
+          : scaled
+      );
+    }
     if (!w.op || w.op === "EQUAL") continue;
     const cls = w.op === "DELETE" ? "delete" : w.op === "INSERT" ? "insert" : "moved";
     const block = w.block || {};
@@ -439,14 +417,11 @@ function buildDiffLinesHtml(pageNum, panelKey, zone) {
   const pageInfo = coords.pages.find((p) => p.page_number === pageNum);
   if (!pageInfo) return "";
 
-  const lines = (pageInfo[`${zone}_lines`] || []).map((line) => ({ ...line }));
-  const zonePages = state.diffResult[`${zone}_diff_pages`] || [];
-  const zonePage = zonePages.find((p) => p.page_number === pageNum);
-  const panelKeyName = panelKey === "A" ? "left_panel" : "right_panel";
-  const blocks = zonePage ? zonePage[panelKeyName].blocks : [];
+  const lines = pageInfo[`${zone}_lines`] || [];
 
   let html = "";
-  for (const { line, op } of mapLinesToOps(lines, blocks)) {
+  for (const line of lines) {
+    const op = line.op || "EQUAL";
     if (op === "EQUAL") continue;
     const cls = op === "DELETE" ? "delete" : "insert";
     html += `<div class="diff-line ${cls}" data-stream="${zone}" data-op="${op}" data-page-num="${pageNum}" data-panel="${panelKey}" style="${boxStyle(line.bbox, state.scale)}" title="${op}"></div>`;
@@ -630,13 +605,13 @@ function findArrowTarget() {
   const active = state.activeArrow;
   if (!active) return null;
 
-  if (active.op === "MOVED" && active.counterpartId) {
-    const selector = `.diff-word.moved[data-unit-id="${CSS.escape(active.counterpartId)}"]`;
-    const el = document.querySelector(selector);
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    }
+  if (
+    active.op === "MOVED" &&
+    active.counterpartId &&
+    active.counterpartId !== active.sourceEl.dataset.unitId
+  ) {
+    const point = anchorClientCenter(active.targetPanelKey, active.counterpartId);
+    if (point) return point;
   }
   if (active.anchorId) {
     const point = anchorClientCenter(active.targetPanelKey, active.anchorId);
@@ -716,6 +691,7 @@ function handleDiffClick(event, panelKey) {
   const el = event.target.closest(".diff-word, .diff-line");
   if (!el) return;
   if (el.classList.contains("diff-line")) {
+    // Колонтитулы не являются источником линии: гасим активную линию слова.
     hideArrow();
     scrollToPage(panelKey, Number(el.dataset.pageNum));
     return;
@@ -743,37 +719,6 @@ function handleDiffClick(event, panelKey) {
     offsetY: Number(el.dataset.targetOffsetY || 0),
   };
   showArrow();
-}
-
-/** Заполнить блок «Изменения в колонтитулах» списком страниц и текстом. */
-function renderHeaderFooterList() {
-  const list = document.getElementById("headerFooterList");
-  if (!list) return;
-  list.innerHTML = "";
-  const zones = [
-    ["header", state.headerDiffPages || []],
-    ["footer", state.footerDiffPages || []],
-  ];
-  for (const [zone, pages] of zones) {
-    for (const page of pages) {
-      const blocks = [
-        ...page.left_panel.blocks,
-        ...page.right_panel.blocks,
-      ].filter((block) => block.op !== "EQUAL" && block.text);
-      if (blocks.length === 0) continue;
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "hf-item";
-      const label = zone === "header" ? "Верх" : "Низ";
-      const text = blocks.map((block) => block.text.trim()).join(" → ").slice(0, 60);
-      item.textContent = `${label}, стр. ${page.page_number}: ${text}`;
-      item.addEventListener("click", () => {
-        scrollToPage("A", page.page_number);
-        scrollToPage("B", page.page_number);
-      });
-      list.appendChild(item);
-    }
-  }
 }
 
 // -------------------- Синхронный скроллинг (lock-step) --------------------

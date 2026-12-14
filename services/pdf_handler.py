@@ -30,9 +30,9 @@ import fitz  # PyMuPDF
 logger = logging.getLogger(__name__)
 
 #: Высота верхней полосы колонтитула в пунктах.
-HEADER_BAND: float = 40.0
+HEADER_BAND: float = 60.0
 #: Высота нижней полосы колонтитула в пунктах (прежнее имя сохранено).
-FOOTER_BAND: float = 40.0
+FOOTER_BAND: float = 60.0
 #: Минимальное число страниц, на которых строка зоны должна повторяться,
 #: чтобы считаться колонтитулом. Для документов короче порога зона
 #: определяется только геометрией (прежнее поведение).
@@ -65,7 +65,9 @@ class TextUnit:
         text_hash: Хеш нормализованного текста для LCS-выравнивания.
         zone: Один из потоков ``main``, ``header``, ``footer``.
         text_index: Порядковый номер юнита в текстовом потоке документа;
-            используется для решения «тот же фрагмент или перенос».
+            используется только для диагностики.
+        global_char_start: Начало юнита в символьном потоке (для main — global).
+        global_char_end: Конец юнита в символьном потоке.
     """
 
     unit_id: str
@@ -75,6 +77,8 @@ class TextUnit:
     text_hash: str
     zone: str
     text_index: int
+    global_char_start: int | None = None
+    global_char_end: int | None = None
 
 
 @dataclass(frozen=True)
@@ -219,6 +223,7 @@ def _build_page_parts(
         else:
             main_raw.append(line)
 
+    main_text, main_lines = _join_zone_lines(main_raw, "main")
     header_text, header_lines = _join_zone_lines(header_raw, "header")
     footer_text, footer_lines = _join_zone_lines(footer_raw, "footer")
     unit_lines = (
@@ -227,7 +232,8 @@ def _build_page_parts(
         + [(line, "footer", index) for index, line in enumerate(footer_raw)]
     )
     return {
-        "text": "\n".join(line.text for line in main_raw),
+        "text": main_text,
+        "main_lines": main_lines,
         "header_text": header_text,
         "footer_text": footer_text,
         "header_lines": header_lines,
@@ -277,8 +283,16 @@ def _build_words(
 ) -> list[dict]:
     """Сопоставить слова страницы с текстом и юнитами через карту смещений."""
     normalized = normalize_text(parts["text"])
+    zone_lines = {
+        "main": parts["main_lines"],
+        "header": parts["header_lines"],
+        "footer": parts["footer_lines"],
+    }
     main_units = [
-        (line, _make_unit(page_no, line, zone, index)["unit_id"])
+        (
+            line,
+            _make_unit(page_no, line, zone, index, zone_lines[zone][index])["unit_id"],
+        )
         for line, zone, index in parts["unit_lines"]
         if zone == "main"
     ]
@@ -309,8 +323,14 @@ def _build_words(
     return words
 
 
-def _make_unit(page_no: int, line: _Line, zone: str, text_index: int) -> dict:
-    """Построить юнит строки со стабильным идентификатором."""
+def _make_unit(
+    page_no: int,
+    line: _Line,
+    zone: str,
+    text_index: int,
+    line_item: dict | None = None,
+) -> dict:
+    """Построить юнит строки со стабильным идентификатором и ranges."""
     normalized = normalize_text(line.text).text
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
     coords = "|".join(str(round(value)) for value in line.bbox)
@@ -324,6 +344,8 @@ def _make_unit(page_no: int, line: _Line, zone: str, text_index: int) -> dict:
         "text_hash": digest[:16],
         "zone": zone,
         "text_index": text_index,
+        "global_char_start": (line_item or {}).get("char_start"),
+        "global_char_end": (line_item or {}).get("char_end"),
     }
 
 
@@ -395,10 +417,25 @@ def extract_text_and_coords(pdf_path: str) -> dict:
                 }
             )
             page_units = []
-            for line, zone, _local_index in parts["unit_lines"]:
+            zone_lines = {
+                "main": parts["main_lines"],
+                "header": parts["header_lines"],
+                "footer": parts["footer_lines"],
+            }
+            for line, zone, local_index in parts["unit_lines"]:
                 global_index = zone_counters[zone]
                 zone_counters[zone] += 1
-                page_units.append(_make_unit(page_number, line, zone, global_index))
+                unit = _make_unit(
+                    page_number,
+                    line,
+                    zone,
+                    global_index,
+                    zone_lines[zone][local_index],
+                )
+                if zone == "main" and unit["global_char_start"] is not None:
+                    unit["global_char_start"] += global_char_offset
+                    unit["global_char_end"] += global_char_offset
+                page_units.append(unit)
             units.extend(page_units)
             full_text_parts.append(parts["text"])
             global_char_offset += len(parts["text"]) + 1

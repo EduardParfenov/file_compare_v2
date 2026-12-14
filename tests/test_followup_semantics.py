@@ -161,16 +161,14 @@ def test_unique_page_number_footers_are_recognized(tmp_path: Path) -> None:
 def test_multipage_footer_changes_are_visible_in_ui(
     browser_page, tmp_path: Path
 ) -> None:
-    """На многостраничном PDF список и боксы колонтитулов не пусты."""
+    """Списка нет, но красно-зелёные боксы колонтитулов остаются."""
     page, _ = browser_page
     pdf_a, pdf_b = _paged_pair(tmp_path)
     _compare(page, pdf_a, pdf_b, wait_ms=4500)
 
-    section = page.locator("#headerFooterSection")
-    assert section.is_visible()
-    assert "изменения в колонтитулах" in section.inner_text().lower()
-    assert page.locator("#aiPanelContent #headerFooterList").count() == 1
-    assert page.locator("#headerFooterList .hf-item").count() >= 1
+    assert page.locator("#headerFooterSection").count() == 0
+    assert page.locator("#headerFooterList").count() == 0
+    assert page.locator(".hf-item").count() == 0
 
     lines = page.locator('.diff-layer .diff-line[data-stream="footer"]')
     assert lines.count() >= 1

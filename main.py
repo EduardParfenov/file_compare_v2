@@ -6,8 +6,8 @@
 - POST /api/v1/compare     — прием двух PDF, извлечение текста и координат
                               (PyMuPDF), вычисление Git Split Diff
                               (diff-match-patch), возврат JSON для левой и
-                              правой панелей; колонтитулы сравниваются отдельно, ответ включает
-                               header_diff/footer_diff и постраничные блоки зон.
+                              правой панелей; колонтитулы исключаются из основного текста и
+                              помечаются `op` в header_lines/footer_lines.
 - POST /api/v1/analyze     — потоковый ИИ-анализ изменений через vLLM
                               (SSE / StreamingResponse) в боковую панель.
 - POST /api/v1/ai-report-page — ИИ-отчет по странице: изображение + системный
@@ -222,12 +222,47 @@ async def health() -> dict:
 # --- Роут: сравнение двух версий PDF ---
 
 
-def _zone_changes(zone: dict) -> int:
-    """Посчитать изменённые символы зоны по всем страницам."""
-    return sum(
-        page["summary"]["inserted_chars"] + page["summary"]["deleted_chars"]
-        for page in zone["pages"]
-    )
+def _line_op(line: dict, blocks: list[dict]) -> str:
+    """Вернуть операцию diff для строки колонтитула."""
+    for block in blocks:
+        if (
+            block["char_start"] < line["char_end"]
+            and block["char_end"] > line["char_start"]
+        ):
+            return block["op"]
+    return "EQUAL"
+
+
+def _annotate_zone_ops(data_a: dict, data_b: dict, zone: str) -> None:
+    """Проставить `op` в строки header_lines/footer_lines обеих версий."""
+    pages = compute_zone_diff(data_a["pages"], data_b["pages"], zone)["pages"]
+    field = f"{zone}_lines"
+    for zone_page in pages:
+        page_no = zone_page["page_number"]
+        blocks = [
+            block
+            for panel in ("left_panel", "right_panel")
+            for block in zone_page[panel]["blocks"]
+            if block["op"] in ("DELETE", "INSERT")
+        ]
+        for document in (data_a, data_b):
+            if page_no > len(document["pages"]):
+                continue
+            for line in document["pages"][page_no - 1][field]:
+                line["op"] = _line_op(line, blocks)
+
+
+def _public_pages(data: dict) -> dict:
+    """Вернуть страницы для API без внутренних текстов зон."""
+    pages = [
+        {
+            key: value
+            for key, value in page.items()
+            if key not in ("header_text", "footer_text")
+        }
+        for page in data["pages"]
+    ]
+    return {"page_count": data["page_count"], "pages": pages}
 
 
 def _compare_payload(
@@ -236,10 +271,10 @@ def _compare_payload(
     filename_a: str | None,
     filename_b: str | None,
 ) -> dict:
-    """Собрать ответ сравнения: панели, координаты, зоны и сводку."""
+    """Собрать ответ сравнения: панели, координаты и согласованную сводку."""
     alignment = align_units(data_a.get("units", []), data_b.get("units", []))
-    header = compute_zone_diff(data_a["pages"], data_b["pages"], "header")
-    footer = compute_zone_diff(data_a["pages"], data_b["pages"], "footer")
+    _annotate_zone_ops(data_a, data_b, "header")
+    _annotate_zone_ops(data_a, data_b, "footer")
     result = compute_diff_with_coords(
         text_a=data_a["full_text"],
         text_b=data_b["full_text"],
@@ -247,20 +282,14 @@ def _compare_payload(
         coords_b={"page_count": data_b["page_count"], "pages": data_b["pages"]},
         alignment=alignment,
     )
-    result["summary"]["header_footer_chars"] = _zone_changes(header) + _zone_changes(
-        footer
-    )
+    result["summary"].pop("header_footer_chars", None)
     return {
         "ok": True,
         "left_panel": result["left_panel"],
         "right_panel": result["right_panel"],
-        "coords_left": result["coords_left"],
-        "coords_right": result["coords_right"],
+        "coords_left": _public_pages(data_a),
+        "coords_right": _public_pages(data_b),
         "summary": result["summary"],
-        "header_diff": header["diff"],
-        "header_diff_pages": header["pages"],
-        "footer_diff": footer["diff"],
-        "footer_diff_pages": footer["pages"],
         "meta": {
             "file_a": filename_a,
             "file_b": filename_b,
@@ -278,11 +307,11 @@ async def compare(
     """Сравнить два PDF-файла и вернуть Git Split Diff для двух панелей.
 
     Тело запроса: multipart/form-data с полями file_a и file_b.
-    Ответ сохраняет ``left_panel`` / ``right_panel`` / ``coords_left`` /
-    ``coords_right`` / ``footer_diff`` / ``meta`` и прежние ключи ``summary``,
-    добавляя ``header_diff``, ``header_diff_pages``, ``footer_diff_pages``,
-    строки ``header_lines`` / ``footer_lines`` в координатах страниц,
-    ``MOVED``-блоки и счётчики ``moved_chars`` / ``header_footer_chars``.
+    Ответ содержит ``left_panel`` / ``right_panel`` / ``coords_left`` /
+    ``coords_right`` / ``meta`` и ``summary``. В строках ``header_lines`` /
+    ``footer_lines`` проставлено поле ``op`` для подсветки; zone-diff массивы
+    и счётчик ``header_footer_chars`` в ответ не входят. Блоки ``MOVED`` и
+    счётчик ``moved_chars`` сохраняются.
     """
     tmp_paths = []
     try:

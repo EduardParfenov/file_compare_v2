@@ -222,6 +222,103 @@ def _moved_blocks(alignment: list[dict], panel: str) -> list[dict]:
     return blocks
 
 
+def _equal_anchors(alignment: list[dict]) -> list[dict]:
+    """Собрать стабильные якорные пары только из операций EQUAL."""
+    anchors: list[dict] = []
+    for item in alignment:
+        if item["op"] != "EQUAL" or item.get("zone", "main") != "main":
+            continue
+        if not item.get("source_unit_id") or not item.get("target_unit_id"):
+            continue
+        a_start = item.get("source_char_start")
+        a_end = item.get("source_char_end")
+        b_start = item.get("target_char_start")
+        b_end = item.get("target_char_end")
+        if a_start is None or a_end is None:
+            a_start, a_end = item.get("global_char_start"), item.get("global_char_end")
+        if b_start is None or b_end is None:
+            b_start, b_end = a_start, a_end
+        if a_start is None or a_end is None or b_start is None or b_end is None:
+            continue
+        anchors.append(
+            {
+                "a_start": a_start,
+                "a_end": a_end,
+                "b_start": b_start,
+                "b_end": b_end,
+                "source_id": item["source_unit_id"],
+                "target_id": item["target_unit_id"],
+            }
+        )
+    return anchors
+
+
+def _nearest_equal(anchors: list[dict], position: int, is_delete: bool) -> dict | None:
+    """Выбрать ближайший EQUAL-якорь перед позицией, иначе после неё."""
+    start_key = "a_start" if is_delete else "b_start"
+    end_key = "a_end" if is_delete else "b_end"
+    before = [anchor for anchor in anchors if anchor[end_key] <= position]
+    if before:
+        return before[-1]
+    after = [anchor for anchor in anchors if anchor[start_key] >= position]
+    return after[0] if after else None
+
+
+def _unit_offset(item: dict, is_delete: bool) -> float:
+    """Половина высоты bbox целого юнита для точки разрыва."""
+    bbox = item.get("source_bbox") if is_delete else item.get("target_bbox")
+    if not bbox:
+        return 0.0
+    return float((bbox[3] - bbox[1]) / 2)
+
+
+def _anchors_from_alignment(alignment: list[dict]) -> list[dict]:
+    """Построить якорные записи для целых юнитов DELETE/INSERT."""
+    equals = _equal_anchors(alignment)
+    result: list[dict] = []
+    for item in alignment:
+        if item["op"] not in ("DELETE", "INSERT") or item.get("zone", "main") != "main":
+            continue
+        is_delete = item["op"] == "DELETE"
+        position = item.get("global_char_start")
+        if position is None:
+            continue
+        anchor = _nearest_equal(equals, position, is_delete)
+        result.append(
+            {
+                "op": item["op"],
+                "start": position,
+                "end": item.get("global_char_end") or position,
+                "source_anchor_id": anchor["source_id"] if anchor else None,
+                "target_anchor_id": anchor["target_id"] if anchor else None,
+                "target_offset_y": _unit_offset(item, is_delete),
+            }
+        )
+    return result
+
+
+def _add_anchor_fields(
+    blocks: list[dict], anchors: list[dict], is_delete: bool
+) -> None:
+    """Наложить якорные записи на символьные блоки DELETE или INSERT."""
+    target_op = "DELETE" if is_delete else "INSERT"
+    for block in blocks:
+        if block["op"] != target_op:
+            continue
+        start, end = block["char_start"], block["char_end"]
+        candidates = [
+            anchor
+            for anchor in anchors
+            if anchor["op"] == target_op
+            and anchor["start"] <= end
+            and anchor["end"] >= start
+        ]
+        chosen = candidates[0] if candidates else None
+        block["source_anchor_id"] = chosen["source_anchor_id"] if chosen else None
+        block["target_anchor_id"] = chosen["target_anchor_id"] if chosen else None
+        block["target_offset_y"] = chosen["target_offset_y"] if chosen else 0.0
+
+
 def compute_diff_with_coords(
     text_a: str,
     text_b: str,
@@ -248,6 +345,9 @@ def compute_diff_with_coords(
     if alignment:
         result["left_panel"]["blocks"].extend(_moved_blocks(alignment, "left"))
         result["right_panel"]["blocks"].extend(_moved_blocks(alignment, "right"))
+        anchors = _anchors_from_alignment(alignment)
+        _add_anchor_fields(result["left_panel"]["blocks"], anchors, True)
+        _add_anchor_fields(result["right_panel"]["blocks"], anchors, False)
         result["summary"]["moved_chars"] = sum(
             len(item["text"]) for item in alignment if item["op"] == "MOVED"
         )

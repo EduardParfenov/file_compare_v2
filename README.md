@@ -149,13 +149,12 @@ Dockerfile, docker-compose и конфиги Nginx добавляются отд
 - `coords_left`, `coords_right` — координаты страниц. У слов есть
   `global_char_start`/`global_char_end` и `stream: "main"`; колонтитульные
   строки лежат в `header_lines`/`footer_lines` со `{text, bbox, char_start,
-  char_end, stream}` и индексами внутри своего потока.
-- `header_diff`, `footer_diff` — агрегированный diff зон; `header_diff_pages`,
-  `footer_diff_pages` — постраничные блоки с номером страницы. Старое поле
-  `footer_diff` сохранено.
+  char_end, stream, op}` и индексами внутри своего потока. `op`
+  (`DELETE`/`INSERT`/`EQUAL`) используется для красно-зелёной подсветки строки.
 - `summary` — прежние ключи `equal_chars`/`inserted_chars`/`deleted_chars`
-  плюс `moved_chars` (символы в блоках `MOVED`) и `header_footer_chars`
-  (изменения колонтитулов по страницам).
+  плюс `moved_chars` (символы в блоках `MOVED`). Отдельного счётчика изменений
+  колонтитулов нет; zone-diff массивы (`header_diff`, `footer_diff`,
+  `header_diff_pages`, `footer_diff_pages`) в ответе не возвращаются.
 - `meta` — имена файлов и число страниц обеих версий.
 
 Основной текст и зоны колонтитулов — независимые потоки: перенос текста

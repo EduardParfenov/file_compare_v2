@@ -1,10 +1,14 @@
 """Регрессионные тесты деталей change'а `fix-diff-semantics`.
 
-Проверяют постраничную изоляцию diff колонтитулов и сопоставление строк
-потока с блоками в реальном `static/app.js` (через браузер, не Python-порт).
+Проверяют внутреннюю постраничную изоляцию diff колонтитулов и то, что
+операция `op` проставлена в строках ответа `/api/v1/compare`.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
+
+import fitz
 
 from services.diff_engine import compute_zone_diff
 
@@ -40,22 +44,28 @@ def test_zone_diff_is_isolated_by_page() -> None:
         assert set(ops) == {"EQUAL"}
 
 
-def test_map_lines_to_ops_assigns_zone_ops(browser_page) -> None:
-    """Строки потока получают операции из постраничного diff."""
-    page, _ = browser_page
-    ops = page.evaluate(
-        """async () => {
-            const mod = await import('/static/app.js');
-            const lines = [
-                {text: 'Head', bbox: [0, 0, 40, 10], char_start: 0, char_end: 4, stream: 'header'},
-                {text: '2', bbox: [0, 0, 8, 10], char_start: 5, char_end: 6, stream: 'header'},
-            ];
-            const blocks = [
-                {op: 'EQUAL', char_start: 0, char_end: 4},
-                {op: 'DELETE', char_start: 5, char_end: 6},
-                {op: 'INSERT', char_start: 5, char_end: 6},
-            ];
-            return mod.mapLinesToOps(lines, blocks).map((item) => item.op);
-        }"""
-    )
-    assert ops == ["EQUAL", "INSERT"]
+def test_zone_lines_carry_ops(client, tmp_path: Path) -> None:
+    """Операция колонтитула проставлена в строке ответа API."""
+    paths = []
+    for name, footer in (("a.pdf", "Foot A"), ("b.pdf", "Foot B")):
+        path = tmp_path / name
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 120), "Main text", fontsize=12)
+        page.insert_text((72, 790), footer, fontsize=10)
+        doc.save(str(path))
+        doc.close()
+        paths.append(str(path))
+
+    with open(paths[0], "rb") as file_a, open(paths[1], "rb") as file_b:
+        response = client.post(
+            "/api/v1/compare",
+            files={
+                "file_a": ("a.pdf", file_a, "application/pdf"),
+                "file_b": ("b.pdf", file_b, "application/pdf"),
+            },
+        )
+    assert response.status_code == 200
+    lines = response.json()["coords_right"]["pages"][0]["footer_lines"]
+    assert lines
+    assert any(line["op"] in ("DELETE", "INSERT") for line in lines)

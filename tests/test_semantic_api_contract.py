@@ -1,8 +1,7 @@
 """Тесты-спецификации для этапа 3 плана `fix-diff-semantics`.
 
-Проверяют расширенный контракт `POST /api/v1/compare`: постраничные diff
-колонтитулов, строки с координатами, операцию MOVED и новые ключи summary.
-Тесты написаны до реализации и должны быть красными.
+Проверяют контракт `POST /api/v1/compare`: панели, строки колонтитулов с `op`,
+операцию MOVED и ключи summary без отдельного счётчика колонтитулов.
 """
 
 from __future__ import annotations
@@ -41,12 +40,9 @@ def test_compare_exposes_full_semantic_contract(client, tmp_path: Path) -> None:
     assert response.status_code == 200
     body = response.json()
 
-    # Новые поля — их нет в текущей реализации.
-    assert "header_diff" in body
-    assert "header_diff_pages" in body
-    assert "footer_diff_pages" in body
-    assert isinstance(body["header_diff_pages"], list)
-    assert isinstance(body["footer_diff_pages"], list)
+    # Zone-diff массивы больше не отдаются: op лежит в самих строках.
+    for key in ("header_diff", "footer_diff", "header_diff_pages", "footer_diff_pages"):
+        assert key not in body
 
     page_left = body["coords_left"]["pages"][0]
     page_right = body["coords_right"]["pages"][0]
@@ -56,14 +52,16 @@ def test_compare_exposes_full_semantic_contract(client, tmp_path: Path) -> None:
     assert "footer_lines" in page_right
     assert "bbox" in page_left["footer_lines"][0]
     assert "char_start" in page_left["footer_lines"][0]
+    assert "op" in page_left["footer_lines"][0]
+    assert "header_text" not in page_left
+    assert "footer_text" not in page_left
 
     assert "moved_chars" in body["summary"]
-    assert "header_footer_chars" in body["summary"]
+    assert "header_footer_chars" not in body["summary"]
 
     # Обратная совместимость сохраняется.
     assert "left_panel" in body
     assert "right_panel" in body
-    assert "footer_diff" in body
     assert "words" in page_left
     assert "equal_chars" in body["summary"]
     assert "meta" in body

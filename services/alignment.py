@@ -39,6 +39,12 @@ class AlignedUnit:
         page_no: Номер страницы юнита.
         zone: Поток ``main``, ``header`` или ``footer``.
         inner_diff: Внутриблочный diff для MODIFIED / MOVED с правкой.
+        global_char_start: Начало юнита в символьном потоке основной версии.
+        global_char_end: Конец юнита в символьном потоке основной версии.
+        source_char_start: Начало юнита в версии A.
+        source_char_end: Конец юнита в версии A.
+        target_char_start: Начало юнита в версии B.
+        target_char_end: Конец юнита в версии B.
     """
 
     op: str
@@ -52,6 +58,12 @@ class AlignedUnit:
     page_no: int
     zone: str
     inner_diff: dict | None = None
+    global_char_start: int | None = None
+    global_char_end: int | None = None
+    source_char_start: int | None = None
+    source_char_end: int | None = None
+    target_char_start: int | None = None
+    target_char_end: int | None = None
 
 
 def _item(
@@ -75,6 +87,12 @@ def _item(
             page_no=main.get("page_no", 1),
             zone=main.get("zone", "main"),
             inner_diff=inner_diff,
+            global_char_start=main.get("global_char_start"),
+            global_char_end=main.get("global_char_end"),
+            source_char_start=(source or {}).get("global_char_start"),
+            source_char_end=(source or {}).get("global_char_end"),
+            target_char_start=(target or {}).get("global_char_start"),
+            target_char_end=(target or {}).get("global_char_end"),
         )
     )
 

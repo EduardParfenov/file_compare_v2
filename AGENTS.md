@@ -500,15 +500,16 @@ Planning-артефакты хранятся в `openspec/changes/<имя-изм
 ### Бэкенд (`main.py`)
 - `GET /api/v1/health` — проверка работоспособности.
 - `POST /api/v1/compare` — приём двух PDF, возврат JSON diff: панели, координаты,
-  потоки колонтитулов и согласованная сводка.
+  строки колонтитулов с полем `op` для подсветки и согласованная сводка без
+  отдельного счётчика колонтитулов.
 - `POST /api/v1/analyze` — потоковый ИИ-анализ (SSE).
 - `POST /api/v1/ai-report-page` — ИИ-отчёт по странице (изображение + промпт → vLLM).
 - Статика: `/static/...`
 
 ### Сервисы
-- `services/pdf_handler.py` — `extract_text_and_coords()` (возвращает `dict` с ключами `page_count`, `pages` (`text`, `header_text`, `footer_text`, `header_lines`, `footer_lines`, `words`, `blocks`), `full_text`, `units`), `render_page_to_png()`. Три независимых потока: `main`, `header`, `footer`; зоны по 40 pt и порог повторяемости 3 страницы с нормализацией цифр в шаблоне строки. Юнит несёт `text_index` только как диагностическое поле: оно не используется для определения переноса. Ошибка `PdfHandlerError` при отсутствии текстового слоя.
+- `services/pdf_handler.py` — `extract_text_and_coords()` (возвращает `dict` с ключами `page_count`, `pages` (`text`, внутренние `header_text`/`footer_text`, `header_lines`, `footer_lines`, `words`, `blocks`), `full_text`, `units`), `render_page_to_png()`. Три независимых потока: `main`, `header`, `footer`; зоны по 60 pt и порог повторяемости 3 страницы с нормализацией цифр в шаблоне строки — колонтитулы не попадают в `text`/`words`/`full_text`. В ответе `/api/v1/compare` внутренние тексты зон и zone-diff массивы не отдаются: `op` (`DELETE`/`INSERT`/`EQUAL`) записывается в `header_lines`/`footer_lines`. Юнит несёт `text_index` только как диагностическое поле. Ошибка `PdfHandlerError` при отсутствии текстового слоя.
 - `services/alignment.py` — `align_units(units_a, units_b)`: `EQUAL`, `MODIFIED`, `INSERT`, `DELETE`, `MOVED`. `MOVED` ставится при другом текстовом окружении: зона, номер страницы и хеши соседей до/после в радиусе 3 юнитов; достаточно одного общего хеша, но односторонняя граница или другая страница — `MOVED`. bbox и `text_index` в решении не участвуют; неоднозначные дубли остаются `DELETE`/`INSERT`.
-- `services/diff_engine.py` — `compute_diff()`, `compute_diff_with_coords()` (с опциональным выравниванием) и `compute_zone_diff()` (агрегированный и постраничный diff зон). Левая панель: `EQUAL` + `DELETE` + источник `MOVED`. Правая: `EQUAL` + `INSERT` + приёмник `MOVED`. `summary` сохраняет `equal_chars`/`inserted_chars`/`deleted_chars` и добавляет `moved_chars`/`header_footer_chars`.
+- `services/diff_engine.py` — `compute_diff()`, `compute_diff_with_coords()` (с опциональным выравниванием) и `compute_zone_diff()` (только внутренний постраничный diff для простановки `op` в строках колонтитулов). Левая панель: `EQUAL` + `DELETE` + источник `MOVED`. Правая: `EQUAL` + `INSERT` + приёмник `MOVED`. `summary` сохраняет `equal_chars`/`inserted_chars`/`deleted_chars` и добавляет `moved_chars`; ключа `header_footer_chars` нет. Блоки `DELETE`/`INSERT` несут `source_anchor_id`/`target_anchor_id`/`target_offset_y`: линия по клику заканчивается в точке разрыва (якорь `EQUAL` + половина высоты юнита), бейджи не используются; треугольные наконечники запрещены.
 - `services/vllm_client.py` — `VllmClient.stream_analysis()` (текстовый промпт), `VllmClient.stream_analysis_with_image()` (промпт + изображение страницы в Base64). Ошибка `VllmClientError` → HTTP 502.
 
 ### Конфигурация (`config.py`)
