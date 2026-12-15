@@ -44,10 +44,10 @@
 
 ## 6. Приёмка и архивация
 
-- [ ] 6.1 Создать ветку от `main`, закоммитить код, тесты и артефакты, открыть pull request. Действия с git — только с явного разрешения пользователя (§8 AGENTS.md). Проверка: PR создан, видна автоматическая проверка `pytest`.
-  - Локальные факты (2026-12-08): ветка `docs/fix-diff-semantics` от `main`, коммит `56e9aa9` с кодом, тестами и артефактами; `pytest -q` — 122 passed; `ruff check`/`ruff format --check` — чисто. Pull request по указанию пользователя **не открывался**, поэтому задача остаётся открытой.
-- [ ] 6.2 Подтвердить приёмку фактами (PR, прогон CI, локальный `pytest -q`), закрыть задачи 6.1–6.2 и синхронизировать дельту; архивировать change **в том же pull request** до слияния, по каноническому порядку §10 AGENTS.md. Проверка: в `tasks.md` зафиксированы факты, `openspec list` не показывает активных change'ов.
-  - Локальные факты (2026-12-08): дельта синхронизирована в `openspec/specs/pdf-hybrid-comparison/spec.md`; `openspec validate fix-diff-semantics --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed; `pytest -q` — 122 passed. Фактов PR и CI нет, архивация не выполнялась — по требованию `change-lifecycle` задача остаётся открытой до подтверждения на стороне GitHub.
+- [x] 6.1 Создать ветку от `main`, закоммитить код, тесты и артефакты, открыть pull request. Действия с git — только с явного разрешения пользователя (§8 AGENTS.md). Проверка: PR создан, видна автоматическая проверка `pytest`.
+  - Выполнено (2026-12-15): ветка `docs/fix-diff-semantics` запушена в `origin` и открыт PR **#19** — https://github.com/EduardParfenov/file_compare_v2/pull/19 (head `docs/fix-diff-semantics` → base `main`). Автоматическая проверка `pytest` — SUCCESS (GitHub Actions run `49488578679`, job `152349313530`).
+- [x] 6.2 Подтвердить приёмку фактами (PR, прогон CI, локальный `pytest -q`), закрыть задачи 6.1–6.2 и синхронизировать дельту; архивировать change **в том же pull request** до слияния, по каноническому порядку §10 AGENTS.md. Проверка: в `tasks.md` зафиксированы факты, `openspec list` не показывает активных change'ов.
+  - Выполнено (2026-12-15): факты PR #19 и зелёного CI зафиксированы в разделе «Факт приёмки»; локально `pytest -q` — 140 passed, `ruff check`/`ruff format --check` — чисто, `node --check static/app.js` — OK. Дельта синхронизирована в `openspec/specs/pdf-hybrid-comparison/spec.md` ранее (задача 5.2); повторный sync не требуется — `openspec validate fix-diff-semantics --strict` сообщает, что ADDED-требование уже присутствует в главной спецификации. Архивирование выполняется **внутри PR #19 до слияния**, без отклонения от канонического порядка.
 
 ## 7. Уточнения после проверки в браузере (2026-12-08)
 
@@ -100,7 +100,8 @@
   - Выполнено: до реализации 6 failed по ожидаемым причинам; после реализации 6 passed. Тесты не читают `input/`.
 - [x] 9.7 Полный локальный прогон после реализации.
   - Выполнено: `pytest -q` — 134 passed; `ruff check` и `ruff format --check` — чисто; `openspec validate fix-diff-semantics --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed.
-- [ ] 9.8 Подтвердить приёмку фактами (PR, CI, локальный `pytest -q`) и только после этого закрыть 6.1–6.2, синхронизировать дельту и архивировать change в том же PR. Проверка: факт PR/CI зафиксирован в этом файле.
+- [x] 9.8 Подтвердить приёмку фактами (PR, CI, локальный `pytest -q`) и только после этого закрыть 6.1–6.2, синхронизировать дельту и архивировать change в том же PR. Проверка: факт PR/CI зафиксирован в этом файле.
+  - Выполнено (2026-12-15): PR #19 открыт, CI `pytest` зелёный (run `49488578679`), локальный `pytest -q` — 140 passed. Задачи 6.1 и 6.2 закрыты с фактами, delta уже синхронизирована, архивация выполняется в PR #19 до слияния.
 
 ## 10. Уточнения после второго просмотра в браузере (2026-12-14)
 
@@ -121,4 +122,12 @@
 - [x] 10.7 Обновить артефакты и документацию.
   - Выполнено: `proposal.md`, `design.md` (D11), этот чек-лист, дельта- и главная спецификация, `AGENTS.md`, `README.md`; `openspec validate fix-diff-semantics --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed.
 - [x] 10.8 Полный прогон после реализации.
-  - Выполнено: `pytest -q` — 140 passed; `ruff check` и `ruff format --check` — чисто; `node --check static/app.js` — OK. Задачи приёмки 6.1–6.2 остаются открытыми до PR/CI.
+  - Выполнено: `pytest -q` — 140 passed; `ruff check` и `ruff format --check` — чисто; `node --check static/app.js` — OK. Задачи приёмки 6.1–6.2 закрыты после подтверждения фактами PR/CI 2026-12-15.
+
+## Факт приёмки (зафиксирован до архивирования, 2026-12-15)
+
+- **Pull request:** #19 — https://github.com/EduardParfenov/file_compare_v2/pull/19 (state `OPEN` на момент архивирования; head `docs/fix-diff-semantics`, base `main`).
+- **Прогон проверки:** GitHub Actions `pytest` — SUCCESS, run `49488578679`, job `152349313530` — https://github.com/EduardParfenov/file_compare_v2/actions/runs/49488578679/job/152349313530
+- **Локальные проверки:** `pytest -q` — 140 passed (4 warnings); `ruff check .` — All checks passed; `ruff format --check .` — 27 files already formatted; `node --check static/app.js` — OK; `openspec validate fix-diff-semantics --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed.
+- **Синхронизация дельты:** выполнена ранее (задача 5.2); повторный sync не потребовался — главная спецификация уже содержит ADDED-требование `MOVED`.
+- **Порядок:** архивирование выполняется в том же PR #19 **до** слияния, канонический порядок §10 `AGENTS.md` соблюдён; отклонений, как в PR #17, нет.

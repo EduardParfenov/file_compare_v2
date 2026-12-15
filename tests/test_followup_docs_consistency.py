@@ -13,18 +13,13 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FOLLOWUP_TESTS = REPO_ROOT / "tests" / "test_followup_semantics.py"
 PLAN = REPO_ROOT / "PLAN-fix-diff-semantics.md"
-PROPOSAL = REPO_ROOT / "openspec" / "changes" / "fix-diff-semantics" / "proposal.md"
-DESIGN = REPO_ROOT / "openspec" / "changes" / "fix-diff-semantics" / "design.md"
-TASKS = REPO_ROOT / "openspec" / "changes" / "fix-diff-semantics" / "tasks.md"
-DELTA_SPEC = (
-    REPO_ROOT
-    / "openspec"
-    / "changes"
-    / "fix-diff-semantics"
-    / "specs"
-    / "pdf-hybrid-comparison"
-    / "spec.md"
+CHANGE_DIR = (
+    REPO_ROOT / "openspec" / "changes" / "archive" / "2026-12-15-fix-diff-semantics"
 )
+PROPOSAL = CHANGE_DIR / "proposal.md"
+DESIGN = CHANGE_DIR / "design.md"
+TASKS = CHANGE_DIR / "tasks.md"
+DELTA_SPEC = CHANGE_DIR / "specs" / "pdf-hybrid-comparison" / "spec.md"
 MAIN_SPEC = REPO_ROOT / "openspec" / "specs" / "pdf-hybrid-comparison" / "spec.md"
 
 #: (имя теста, подстрока сценария в спецификации)

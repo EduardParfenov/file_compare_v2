@@ -167,3 +167,13 @@ Diff колонтитулов считается **постранично**: `co
 **Тесты.** Удалить тесты бейджей, списка и `header_footer_chars`; сохранить и усилить тесты подсветки по `op` в строках; добавить тесты точки разрыва, отсутствия zone-diff полей, отсутствия бейджей и корректное направление `MOVED`. Тесты не читают `input/`.
 
 Факт реализации (2026-12-14): D11 выполнен полностью. Юниты получили символьные диапазоны, якоря `DELETE`/`INSERT` строятся только из `EQUAL` на уровне целого юнита со смещением по его bbox; `MOVED` резолвится через `anchorBoxes` целевой панели; бейджи и список удалены; `op` записан в `header_lines`/`footer_lines`; zone-diff массивы и счётчик удалены из API. Полный прогон: `pytest -q` — 140 passed, `ruff check`/`ruff format --check` — чисто.
+
+### Факт приёмки перед архивированием (2026-12-15)
+
+Причина: зафиксировать факты GitHub до переноса change'а в архив, чтобы не дописывать их в архивные файлы позже (требование `change-lifecycle` о неизменяемости архива).
+
+1. **PR #19** — https://github.com/EduardParfenov/file_compare_v2/pull/19, head `docs/fix-diff-semantics` → base `main`; открыт после явного разрешения пользователя.
+2. **CI:** обязательная проверка `pytest` — SUCCESS, GitHub Actions run `49488578679`, job `152349313530` — https://github.com/EduardParfenov/file_compare_v2/actions/runs/49488578679/job/152349313530
+3. **Локально:** `pytest -q` — 140 passed; `ruff check .` — All checks passed; `ruff format --check .` — 27 files already formatted; `node --check static/app.js` — OK; `openspec validate fix-diff-semantics --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed.
+4. **Синхронизация дельты:** выполнена ранее (задача 5.2), повторный sync не требуется — ADDED-требование уже присутствует в главной спецификации.
+5. **Порядок:** архивирование выполняется в том же PR #19 до слияния; канонический порядок §10 `AGENTS.md` соблюдён, отклонения PR #17 не повторяется.
