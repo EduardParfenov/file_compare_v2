@@ -22,6 +22,9 @@ file_compare_v2/
 ├── requirements-dev.txt # Инструменты разработки и тестирования (pytest, playwright, ruff)
 ├── pytest.ini           # Настройки pytest (pythonpath, testpaths)
 ├── ruff.toml            # Настройки линтера и форматтера ruff
+├── package.json         # dev-зависимости Vitest/jsdom и сценарий npm test
+├── package-lock.json   # Зафиксированные версии JS-зависимостей
+├── vitest.config.js     # Конфигурация Vitest (среда jsdom)
 ├── .env.example         # Публичный шаблон переменных окружения
 ├── .env                 # Реальные секреты (создаётся локально, не попадает в Git)
 ├── .gitignore           # Игнорируемые пути (в т.ч. .venv/, .env, input/)
@@ -38,8 +41,8 @@ file_compare_v2/
 │   ├── index.html       # Интерфейс (две панели Split Diff + боковая панель ИИ)
 │   ├── app.js           # Логика загрузки файлов, DOM diff, скроллинг, стриминг ИИ
 │   └── styles.css       # Стили (Tailwind + кастомные для подсветки)
-├── tests/               # Pytest-тесты (conftest.py с общими фикстурами)
-├── .github/workflows/   # Автоматические проверки (CI)
+├── tests/               # Pytest-тесты и tests/js/ — честные JS-тесты (Vitest)
+├── .github/workflows/   # Автоматические проверки (CI: pytest, js-tests)
 │   └── ci.yml
 ├── .venv/               # Изолированное виртуальное окружение (игнорируется в Git)
 ├── input/               # Приватная папка пользовательских файлов (игнорируется проектом)
@@ -206,6 +209,9 @@ SSE-ответы содержат заголовки `Cache-Control: no-cache` �
 5. Устанавливает браузер Chromium для end-to-end теста фронтенда:
    `playwright install --with-deps chromium`.
 6. Выполняет полный набор тестов командой `pytest`.
+7. В отдельном job `js-tests` подготавливает Node.js 22, ставит зависимости из
+   `package-lock.json` (`npm ci`) и запускает `npm test` — честные JS-тесты
+   настоящего `static/app.js` в среде jsdom, а не порт логики на Python.
 
 Проверка **не требует секретов**: файла `.env` в окружении CI нет, адрес
 эндпоинта ИИ-модели не передаётся, ИИ-роуты проверяются моками. Набор тестов
@@ -228,6 +234,8 @@ ruff format --check             # проверка форматирования 
 openspec validate --specs --strict  # валидация артефактов OpenSpec (P2.14)
 python -m playwright install chromium   # нужен только для браузерного теста
 pytest
+npm ci                         # JS-зависимости по package-lock.json
+npm test                       # честные JS-тесты static/app.js в jsdom
 ```
 
 Поддерживаются две формы запуска:

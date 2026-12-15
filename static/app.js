@@ -116,6 +116,11 @@ export function initApp() {
   ensureArrowLayer();
   bindAiPanel();
 
+  const legend = document.createElement("div");
+  legend.className = "diff-legend";
+  legend.textContent = "Пунктир — пара не определена";
+  document.querySelector("header")?.appendChild(legend);
+
   statusBar.textContent = "Готово к загрузке двух PDF-файлов.";
 }
 
@@ -396,7 +401,15 @@ function buildDiffWordsHtml(pageNum, panelKey, startBlockIdx = 0) {
     if (!w.op || w.op === "EQUAL") continue;
     const cls = w.op === "DELETE" ? "delete" : w.op === "INSERT" ? "insert" : "moved";
     const block = w.block || {};
-    html += `<div class="diff-word ${cls}" data-op="${w.op}" data-unit-id="${escapeHtml(w.unit_id || "")}" data-source-unit-id="${escapeHtml(block.source_unit_id || "")}" data-target-unit-id="${escapeHtml(block.target_unit_id || "")}" data-source-anchor="${escapeHtml(block.source_anchor_id || "")}" data-target-anchor="${escapeHtml(block.target_anchor_id || "")}" data-target-offset-y="${Number(block.target_offset_y || 0)}" data-page-num="${pageNum}" data-panel="${panelKey}" style="${boxStyle(bbox, state.scale)}" title="${w.op}"></div>`;
+    // Для DELETE в A нужен якорь в B, для INSERT в B — якорь в A.
+    const anchorId = panelKey === "A"
+      ? block.target_anchor_id
+      : block.source_anchor_id;
+    // Признак «пара не определена» относится только к DELETE/INSERT:
+    // жёлтый MOVED не получает контура по прежнему требованию.
+    const unpaired = w.op !== "MOVED" && !anchorId;
+    const label = unpaired ? `${w.op} · Пара не определена` : w.op;
+    html += `<div class="diff-word ${cls}${unpaired ? " unpaired" : ""}" data-op="${w.op}" data-unit-id="${escapeHtml(w.unit_id || "")}" data-source-unit-id="${escapeHtml(block.source_unit_id || "")}" data-target-unit-id="${escapeHtml(block.target_unit_id || "")}" data-source-anchor="${escapeHtml(block.source_anchor_id || "")}" data-target-anchor="${escapeHtml(block.target_anchor_id || "")}" data-target-offset-y="${Number(block.target_offset_y || 0)}" data-page-num="${pageNum}" data-panel="${panelKey}" data-unpaired="${unpaired}" aria-label="${escapeHtml(label)}" style="${boxStyle(bbox, state.scale)}" title="${escapeHtml(label)}"></div>`;
   }
   return { html, blockIdx: endBlockIdx, anchors };
 }
@@ -617,14 +630,8 @@ function findArrowTarget() {
     const point = anchorClientCenter(active.targetPanelKey, active.anchorId);
     if (point) return { x: point.x, y: point.y + active.offsetY };
   }
-  // Якорь не найден: верх первой страницы противоположной панели.
-  const renderedMap = active.targetPanelKey === "A"
-    ? state.renderedPagesA
-    : state.renderedPagesB;
-  const entry = renderedMap.get(1);
-  if (!entry) return null;
-  const rect = entry.diffLayer.getBoundingClientRect();
-  return { x: rect.left + rect.width / 2, y: rect.top + 20 };
+  // Цель не найдена: линию не рисуем (fallback на первую страницу убран).
+  return null;
 }
 
 /** Нарисовать кубическую Безье по формуле из D3 (гауссоподобная S-кривая). */
@@ -682,7 +689,11 @@ function scheduleArrowUpdate() {
 }
 
 /**
- * Обработать клик по подсветке: toggle линии или навигация по колонтитулу.
+ * Обработать клик по подсветке: toggle линии для блока с парой.
+ *
+ * Колонтитулы не являются источником связи и не реагируют на клик. Блоки
+ * `DELETE`/`INSERT` без якоря и `MOVED` без пары тоже ничего не делают:
+ * линия не рисуется, прокрутка не меняется, активное состояние не создаётся.
  *
  * @param {Event} event - Событие клика в контейнере страницы
  * @param {string} panelKey - Панель, в которой произошёл клик
@@ -691,13 +702,23 @@ function handleDiffClick(event, panelKey) {
   const el = event.target.closest(".diff-word, .diff-line");
   if (!el) return;
   if (el.classList.contains("diff-line")) {
-    // Колонтитулы не являются источником линии: гасим активную линию слова.
-    hideArrow();
-    scrollToPage(panelKey, Number(el.dataset.pageNum));
+    // Колонтитулы не участвуют в связях: клик не должен ничего делать.
     return;
   }
   const op = el.dataset.op;
   if (op !== "DELETE" && op !== "INSERT" && op !== "MOVED") return;
+
+  const isMoved = op === "MOVED";
+  const counterpartId = isMoved
+    ? (panelKey === "A" ? el.dataset.targetUnitId : el.dataset.sourceUnitId)
+    : null;
+  const anchorId = isMoved
+    ? null
+    : (panelKey === "A" ? el.dataset.targetAnchor : el.dataset.sourceAnchor);
+
+  // Без цели линия не строится и состояние не создаётся.
+  if (isMoved ? !counterpartId : !anchorId) return;
+
   const key = `${panelKey}|${op}|${el.dataset.unitId}`;
   if (state.activeArrowKey === key) {
     hideArrow();
@@ -710,12 +731,8 @@ function handleDiffClick(event, panelKey) {
     panelKey,
     targetPanelKey,
     op,
-    counterpartId: op === "MOVED"
-      ? (panelKey === "A" ? el.dataset.targetUnitId : el.dataset.sourceUnitId)
-      : null,
-    anchorId: op === "MOVED"
-      ? null
-      : (panelKey === "A" ? el.dataset.targetAnchor : el.dataset.sourceAnchor),
+    counterpartId,
+    anchorId,
     offsetY: Number(el.dataset.targetOffsetY || 0),
   };
   showArrow();
