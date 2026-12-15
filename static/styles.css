@@ -6,6 +6,13 @@
   --diff-delete-text: #b91c1c;                 /* text-red-800 */
   --diff-insert-bg: rgba(34, 197, 94, 0.30);   /* bg-green-500/30 */
   --diff-insert-text: #15803d;                 /* text-green-800 */
+  --diff-moved-bg: rgba(234, 179, 8, 0.30);    /* bg-yellow-500/30 */
+  --diff-moved: #eab308;                       /* yellow-500 */
+}
+
+/* Слой линий живёт в main: он не обрезается overflow панелей. */
+main {
+  position: relative;
 }
 
 /* Контейнер страницы: каждая страница PDF — отдельный графический объект */
@@ -44,6 +51,9 @@
   z-index: 10;
   transform-origin: left top;
   user-select: none;
+  /* diff-слой прозрачен для мыши, но блоки подсветки кликабельны. */
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 /* Удаленный фрагмент (левая панель): красный полупрозрачный фон + зачеркивание */
@@ -61,6 +71,45 @@
   color: var(--diff-insert-text);
   border-radius: 2px;
   padding: 0 1px;
+}
+
+/* Перенесённый фрагмент (обе панели): жёлтый фон и обводка */
+.diff-word.moved {
+  background-color: var(--diff-moved-bg);
+  color: #854d0e;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+/*
+ * Колонтитулы: бокс покрывает всю строку, обычные красный/зелёный цвета.
+ * Клик по строке ведёт к странице — линия не показывается.
+ */
+.diff-line {
+  position: absolute;
+  z-index: 11;
+  border-radius: 2px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.diff-line.delete {
+  background-color: var(--diff-delete-bg);
+}
+
+.diff-line.insert {
+  background-color: var(--diff-insert-bg);
+}
+
+/* SVG-слой линий поверх обеих панелей (одна линия за раз) */
+.arrow-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 50;
 }
 
 /* Элемент без изменений — обычный текст, без фона */

@@ -30,8 +30,9 @@ file_compare_v2/
 ├── backlog.md           # Журнал задач проекта
 ├── services/
 │   ├── __init__.py
-│   ├── pdf_handler.py   # Извлечение текста и координат через PyMuPDF
-│   ├── diff_engine.py   # Логика Git Split Diff (деление EQUAL/INSERT/DELETE)
+│   ├── pdf_handler.py   # Извлечение текста/координат, потоки зон, юниты
+│   ├── diff_engine.py   # Git Split Diff (EQUAL/INSERT/DELETE/MOVED), diff зон
+│   ├── alignment.py     # Выравнивание юнитов и операции MOVED
 │   └── vllm_client.py   # Асинхронный клиент vLLM со стримингом
 ├── static/
 │   ├── index.html       # Интерфейс (две панели Split Diff + боковая панель ИИ)
@@ -135,6 +136,29 @@ uvicorn main:app --reload
 - статические файлы лежат в `static/`.
 
 Dockerfile, docker-compose и конфиги Nginx добавляются отдельно (позже).
+
+## Контракт сравнения `/api/v1/compare`
+
+`POST /api/v1/compare` принимает `multipart/form-data` с полями `file_a`
+(исходная версия) и `file_b` (новая версия) и возвращает JSON:
+
+- `left_panel`, `right_panel` — HTML и блоки diff. Левая панель содержит
+  `EQUAL`, `DELETE` и источник `MOVED`; правая — `EQUAL`, `INSERT` и приёмник
+  `MOVED`. Блоки `MOVED` несут `unit_id`, `source_unit_id`, `target_unit_id`,
+  `source_anchor_id`, `target_anchor_id` и `target_offset_y`.
+- `coords_left`, `coords_right` — координаты страниц. У слов есть
+  `global_char_start`/`global_char_end` и `stream: "main"`; колонтитульные
+  строки лежат в `header_lines`/`footer_lines` со `{text, bbox, char_start,
+  char_end, stream, op}` и индексами внутри своего потока. `op`
+  (`DELETE`/`INSERT`/`EQUAL`) используется для красно-зелёной подсветки строки.
+- `summary` — прежние ключи `equal_chars`/`inserted_chars`/`deleted_chars`
+  плюс `moved_chars` (символы в блоках `MOVED`). Отдельного счётчика изменений
+  колонтитулов нет; zone-diff массивы (`header_diff`, `footer_diff`,
+  `header_diff_pages`, `footer_diff_pages`) в ответе не возвращаются.
+- `meta` — имена файлов и число страниц обеих версий.
+
+Основной текст и зоны колонтитулов — независимые потоки: перенос текста
+между ними не смещает индексы слов.
 
 ## Контракт потоковых ИИ-ответов (SSE)
 

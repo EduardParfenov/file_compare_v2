@@ -6,7 +6,8 @@
 - POST /api/v1/compare     — прием двух PDF, извлечение текста и координат
                               (PyMuPDF), вычисление Git Split Diff
                               (diff-match-patch), возврат JSON для левой и
-                              правой панелей; колонтитулы сравниваются отдельно (поле footer_diff).
+                              правой панелей; колонтитулы исключаются из основного текста и
+                              помечаются `op` в header_lines/footer_lines.
 - POST /api/v1/analyze     — потоковый ИИ-анализ изменений через vLLM
                               (SSE / StreamingResponse) в боковую панель.
 - POST /api/v1/ai-report-page — ИИ-отчет по странице: изображение + системный
@@ -37,7 +38,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from config import settings
-from services.diff_engine import compute_diff, compute_diff_with_coords
+from services.alignment import align_units
+from services.diff_engine import compute_diff_with_coords, compute_zone_diff
 from services.pdf_handler import PdfHandlerError, extract_text_and_coords
 from services.vllm_client import VllmClientError, sanitize_error_text, vllm_client
 
@@ -220,6 +222,83 @@ async def health() -> dict:
 # --- Роут: сравнение двух версий PDF ---
 
 
+def _line_op(line: dict, blocks: list[dict]) -> str:
+    """Вернуть операцию diff для строки колонтитула."""
+    for block in blocks:
+        if (
+            block["char_start"] < line["char_end"]
+            and block["char_end"] > line["char_start"]
+        ):
+            return block["op"]
+    return "EQUAL"
+
+
+def _annotate_zone_ops(data_a: dict, data_b: dict, zone: str) -> None:
+    """Проставить `op` в строки header_lines/footer_lines обеих версий."""
+    pages = compute_zone_diff(data_a["pages"], data_b["pages"], zone)["pages"]
+    field = f"{zone}_lines"
+    for zone_page in pages:
+        page_no = zone_page["page_number"]
+        blocks = [
+            block
+            for panel in ("left_panel", "right_panel")
+            for block in zone_page[panel]["blocks"]
+            if block["op"] in ("DELETE", "INSERT")
+        ]
+        for document in (data_a, data_b):
+            if page_no > len(document["pages"]):
+                continue
+            for line in document["pages"][page_no - 1][field]:
+                line["op"] = _line_op(line, blocks)
+
+
+def _public_pages(data: dict) -> dict:
+    """Вернуть страницы для API без внутренних текстов зон."""
+    pages = [
+        {
+            key: value
+            for key, value in page.items()
+            if key not in ("header_text", "footer_text")
+        }
+        for page in data["pages"]
+    ]
+    return {"page_count": data["page_count"], "pages": pages}
+
+
+def _compare_payload(
+    data_a: dict,
+    data_b: dict,
+    filename_a: str | None,
+    filename_b: str | None,
+) -> dict:
+    """Собрать ответ сравнения: панели, координаты и согласованную сводку."""
+    alignment = align_units(data_a.get("units", []), data_b.get("units", []))
+    _annotate_zone_ops(data_a, data_b, "header")
+    _annotate_zone_ops(data_a, data_b, "footer")
+    result = compute_diff_with_coords(
+        text_a=data_a["full_text"],
+        text_b=data_b["full_text"],
+        coords_a={"page_count": data_a["page_count"], "pages": data_a["pages"]},
+        coords_b={"page_count": data_b["page_count"], "pages": data_b["pages"]},
+        alignment=alignment,
+    )
+    result["summary"].pop("header_footer_chars", None)
+    return {
+        "ok": True,
+        "left_panel": result["left_panel"],
+        "right_panel": result["right_panel"],
+        "coords_left": _public_pages(data_a),
+        "coords_right": _public_pages(data_b),
+        "summary": result["summary"],
+        "meta": {
+            "file_a": filename_a,
+            "file_b": filename_b,
+            "page_count_a": data_a["page_count"],
+            "page_count_b": data_b["page_count"],
+        },
+    }
+
+
 @app.post("/api/v1/compare")
 async def compare(
     file_a: UploadFile = File(..., description="Исходная версия PDF"),
@@ -228,7 +307,11 @@ async def compare(
     """Сравнить два PDF-файла и вернуть Git Split Diff для двух панелей.
 
     Тело запроса: multipart/form-data с полями file_a и file_b.
-    Ответ: JSON со структурой left_panel/right_panel (HTML + блоки + координаты).
+    Ответ содержит ``left_panel`` / ``right_panel`` / ``coords_left`` /
+    ``coords_right`` / ``meta`` и ``summary``. В строках ``header_lines`` /
+    ``footer_lines`` проставлено поле ``op`` для подсветки; zone-diff массивы
+    и счётчик ``header_footer_chars`` в ответ не входят. Блоки ``MOVED`` и
+    счётчик ``moved_chars`` сохраняются.
     """
     tmp_paths = []
     try:
@@ -236,43 +319,11 @@ async def compare(
         path_b = await _save_upload_to_tmp(file_b)
         tmp_paths.extend([path_a, path_b])
 
-        # Извлекаем текст и координаты слов/блоков для обеих версий.
         data_a = extract_text_and_coords(path_a)
         data_b = extract_text_and_coords(path_b)
 
-        # Колонтитулы сравниваются отдельно от основного текста.
-        footer_a = "\n".join(
-            p["footer_text"] for p in data_a["pages"] if p["footer_text"]
-        )
-        footer_b = "\n".join(
-            p["footer_text"] for p in data_b["pages"] if p["footer_text"]
-        )
-        footer_diff = compute_diff(footer_a, footer_b)
-
-        # Вычисляем diff с привязкой к координатам.
-        result = compute_diff_with_coords(
-            text_a=data_a["full_text"],
-            text_b=data_b["full_text"],
-            coords_a={"page_count": data_a["page_count"], "pages": data_a["pages"]},
-            coords_b={"page_count": data_b["page_count"], "pages": data_b["pages"]},
-        )
-
         return JSONResponse(
-            {
-                "ok": True,
-                "left_panel": result["left_panel"],
-                "right_panel": result["right_panel"],
-                "coords_left": result["coords_left"],
-                "coords_right": result["coords_right"],
-                "summary": result["summary"],
-                "footer_diff": footer_diff,
-                "meta": {
-                    "file_a": file_a.filename,
-                    "file_b": file_b.filename,
-                    "page_count_a": data_a["page_count"],
-                    "page_count_b": data_b["page_count"],
-                },
-            }
+            _compare_payload(data_a, data_b, file_a.filename, file_b.filename)
         )
     except PdfHandlerError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

@@ -124,7 +124,8 @@ def test_compare(client, pdf_a, pdf_b):
     assert "coords_left" in body
     assert "coords_right" in body
     assert "summary" in body
-    assert "footer_diff" in body
+    assert "header_diff" not in body
+    assert "footer_diff" not in body
     assert "meta" in body
     assert body["meta"]["file_a"] == "a.pdf"
     assert body["meta"]["file_b"] == "b.pdf"

@@ -1,0 +1,71 @@
+"""Регрессионные тесты деталей change'а `fix-diff-semantics`.
+
+Проверяют внутреннюю постраничную изоляцию diff колонтитулов и то, что
+операция `op` проставлена в строках ответа `/api/v1/compare`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import fitz
+
+from services.diff_engine import compute_zone_diff
+
+
+def test_zone_diff_is_isolated_by_page() -> None:
+    """Изменение колонтитула на странице 3 не затрагивает другие страницы."""
+    pages_a = [
+        {
+            "page_number": number,
+            "footer_text": "Footer old" if number == 3 else "Common",
+        }
+        for number in range(1, 4)
+    ]
+    pages_b = [
+        {
+            "page_number": number,
+            "footer_text": "Footer new" if number == 3 else "Common",
+        }
+        for number in range(1, 4)
+    ]
+
+    result = compute_zone_diff(pages_a, pages_b, "footer")
+
+    assert [page["page_number"] for page in result["pages"]] == [1, 2, 3]
+    changed = [
+        block["op"]
+        for block in result["pages"][2]["left_panel"]["blocks"]
+        if block["op"] != "EQUAL"
+    ]
+    assert "DELETE" in changed
+    for index in (0, 1):
+        ops = [block["op"] for block in result["pages"][index]["left_panel"]["blocks"]]
+        assert set(ops) == {"EQUAL"}
+
+
+def test_zone_lines_carry_ops(client, tmp_path: Path) -> None:
+    """Операция колонтитула проставлена в строке ответа API."""
+    paths = []
+    for name, footer in (("a.pdf", "Foot A"), ("b.pdf", "Foot B")):
+        path = tmp_path / name
+        doc = fitz.open()
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 120), "Main text", fontsize=12)
+        page.insert_text((72, 790), footer, fontsize=10)
+        doc.save(str(path))
+        doc.close()
+        paths.append(str(path))
+
+    with open(paths[0], "rb") as file_a, open(paths[1], "rb") as file_b:
+        response = client.post(
+            "/api/v1/compare",
+            files={
+                "file_a": ("a.pdf", file_a, "application/pdf"),
+                "file_b": ("b.pdf", file_b, "application/pdf"),
+            },
+        )
+    assert response.status_code == 200
+    lines = response.json()["coords_right"]["pages"][0]["footer_lines"]
+    assert lines
+    assert any(line["op"] in ("DELETE", "INSERT") for line in lines)
