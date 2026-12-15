@@ -52,4 +52,11 @@
 ## 6. Приёмка и архивация
 
 - [x] 6.1 Полный локальный прогон: `npm test` — 27 passed; `pytest -q` — 140 passed; `ruff check .` — All checks passed; `ruff format --check .` — 27 files already formatted; `node --check static/app.js` — OK; `openspec validate fix-unpaired-diff-links --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed (проверено до архивации previous change'а, артефакты не менялись). Проверка: все команды завершаются успешно.
-- [ ] 6.2 Открыть PR в `main`, дождаться зелёного CI, зафиксировать ID PR и прогон, в том же PR закрыть эту задачу и заархивировать change, затем слиться мердж-коммитом. Проверка: факт PR/CI зафиксирован в `tasks.md`, `openspec list` не показывает активных change'ов, ветка удалена после слияния.
+- [x] 6.2 Открыть PR в `main`, дождаться зелёного CI, зафиксировать ID PR и прогон, в том же PR закрыть эту задачу и заархивировать change, затем слиться мердж-коммитом. Проверка: PR **#20** открыт, оба job зелёные (факты ниже); архивация выполняется в этом же PR до слияния; слияние и удаление ветки выполняются после архивации.
+
+## Факт приёмки (зафиксирован до архивирования, 2026-12-15)
+
+- **Pull request:** #20 — https://github.com/EduardParfenov/file_compare_v2/pull/20 (state `OPEN` на момент архивирования; head `fix/unpaired-diff-links`, base `main`).
+- **Прогон проверки:** GitHub Actions run `49505815032` — job `js-tests` — SUCCESS (13 c) https://github.com/EduardParfenov/file_compare_v2/actions/runs/49505815032/job/152407561482; job `pytest` — SUCCESS (2 мин 39 c) https://github.com/EduardParfenov/file_compare_v2/actions/runs/49505815032/job/152407562378
+- **Локальные проверки:** `npm test` — 27 passed; `pytest -q` — 140 passed; `ruff check .` — All checks passed; `ruff format --check .` — 27 files already formatted; `node --check static/app.js` — OK; `openspec validate fix-unpaired-diff-links --strict` — valid.
+- **Порядок:** архивирование выполняется в PR #20 до слияния, канонический порядок §10 `AGENTS.md` соблюдён.

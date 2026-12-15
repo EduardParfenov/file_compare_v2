@@ -77,3 +77,12 @@
 ## Open Questions
 
 Отсутствуют. Все решения, влияющие на спецификацию, зафиксированы; судьба `MOVED` является контролируемым шагом плана, а не отложенным вопросом.
+
+### Факт приёмки перед архивированием (2026-12-15)
+
+Причина: зафиксировать факты GitHub до переноса change'а в архив, чтобы не дописывать их в архивные файлы позже (требование `change-lifecycle` о неизменяемости архива).
+
+1. **PR #20** — https://github.com/EduardParfenov/file_compare_v2/pull/20, head `fix/unpaired-diff-links` → base `main`; открыт после явного разрешения пользователя.
+2. **CI:** оба job зелёные — `js-tests` (13 c, run `49505815032`, job `152407561482`) и `pytest` (2 мин 39 c, run `49505815032`, job `152407562378`).
+3. **Локально:** `npm test` — 27 passed; `pytest -q` — 140 passed; `ruff check .` и `ruff format --check .` — чисто; `node --check static/app.js` — OK; `openspec validate fix-unpaired-diff-links --strict` — valid.
+4. **Порядок:** архивирование выполняется в том же PR #20 до слияния; канонический порядок §10 `AGENTS.md` соблюдён.
