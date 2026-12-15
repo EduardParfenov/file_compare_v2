@@ -21,3 +21,6 @@ input/
 
 # Логи
 *.log
+
+# Node.js (честные JS-тесты)
+node_modules/

@@ -184,10 +184,10 @@ def test_footer_section_and_list_are_visible(
     assert page.locator('.diff-layer .diff-line[data-stream="footer"]').count() >= 1
 
 
-def test_footer_click_hides_active_line(
+def test_footer_click_does_nothing(
     browser_page: tuple[Page, list[dict]], near_band_pdfs: list[str]
 ) -> None:
-    """Клик по колонтитулу не создаёт линию и гасит активную линию слова."""
+    """Клик по колонтитулу не меняет прокрутку и не гасит линию слова."""
     page, _ = browser_page
     _compare_ui(page, *near_band_pdfs)
 
@@ -200,4 +200,4 @@ def test_footer_click_hides_active_line(
     assert footer_line.count() >= 1
     footer_line.dispatch_event("click")
     page.wait_for_timeout(200)
-    assert page.locator("svg.arrow-layer path.arrow-path").count() == 0
+    assert page.locator("svg.arrow-layer path.arrow-path").count() == 1

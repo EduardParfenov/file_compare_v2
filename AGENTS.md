@@ -62,6 +62,9 @@ file_compare_v2/
 ├── requirements-dev.txt # Dev-инструменты (pytest, playwright, ruff)
 ├── pytest.ini           # Настройки pytest (pythonpath, testpaths)
 ├── ruff.toml            # Настройки линтера и форматтера ruff
+├── package.json         # dev-зависимости и сценарий npm test (Vitest)
+├── package-lock.json   # Зафиксированные версии JS-зависимостей
+├── vitest.config.js     # Конфигурация Vitest (jsdom)
 ├── .env.example         # Публичный шаблон (без секретов)
 ├── .env                 # Реальные секреты (НЕ в Git) 🔒
 ├── .gitignore
@@ -80,8 +83,8 @@ file_compare_v2/
 │   ├── index.html       # UI: 2 панели Split Diff + боковая панель ИИ
 │   ├── app.js           # Загрузка, DOM-diff, координатный слой, SSE
 │   └── styles.css       # Tailwind + кастомные стили
-├── tests/               # Pytest-тесты (conftest.py с фикстурами)
-├── .github/workflows/   # CI: pytest, ruff, валидация OpenSpec
+├── tests/               # Pytest-тесты (conftest.py с фикстурами) + tests/js/ (Vitest)
+├── .github/workflows/   # CI: pytest, js-tests, ruff, валидация OpenSpec
 │   └── ci.yml
 └── openspec/            # Planning-артефакты OpenSpec (changes/ и specs/)
 ```
@@ -461,6 +464,7 @@ Planning-артефакты хранятся в `openspec/changes/<имя-изм
 - [ ] Типизация добавлена во все публичные функции.
 - [ ] Docstrings написаны для публичных функций.
 - [ ] Тесты написаны и проходят локально (`pytest` зелёный).
+- [ ] Честные JS-тесты наблюдаемого поведения зелёные (`npm test`): настоящий `static/app.js` в jsdom, а не порт логики на Python.
 - [ ] Линтер чистый (`ruff check .` без ошибок).
 - [ ] Код отформатирован (`ruff format .`).
 - [ ] Нет закоммиченных секретов (`.env`, ключи API).

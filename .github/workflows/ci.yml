@@ -67,3 +67,26 @@ jobs:
 
       - name: Запустить тесты
         run: pytest -q
+
+  js-tests:
+    name: js-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Подготовить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Установить зависимости
+        run: npm ci
+
+      - name: Запустить честные JS-тесты
+        # Тесты работают на настоящем static/app.js в jsdom, а не на Python-порте.
+        run: npm test
