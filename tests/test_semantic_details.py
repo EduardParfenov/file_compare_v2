@@ -45,7 +45,12 @@ def test_zone_diff_is_isolated_by_page() -> None:
 
 
 def test_zone_lines_carry_ops(client, tmp_path: Path) -> None:
-    """Операция колонтитула проставлена в строке ответа API."""
+    """Операция колонтитула проставлена отдельно для A и B.
+
+    Вход: два одностраничных PDF с колонтитулами ``Foot A`` и ``Foot B``.
+    Ожидаемый результат: в ``coords_left`` замена даёт ``DELETE``, в
+    ``coords_right`` — ``INSERT``; ``DELETE`` в правой части недопустим.
+    """
     paths = []
     for name, footer in (("a.pdf", "Foot A"), ("b.pdf", "Foot B")):
         path = tmp_path / name
@@ -66,6 +71,11 @@ def test_zone_lines_carry_ops(client, tmp_path: Path) -> None:
             },
         )
     assert response.status_code == 200
-    lines = response.json()["coords_right"]["pages"][0]["footer_lines"]
-    assert lines
-    assert any(line["op"] in ("DELETE", "INSERT") for line in lines)
+    payload = response.json()
+    lines_left = payload["coords_left"]["pages"][0]["footer_lines"]
+    lines_right = payload["coords_right"]["pages"][0]["footer_lines"]
+    assert lines_left and lines_right
+    assert all(line["op"] in {"EQUAL", "DELETE"} for line in lines_left)
+    assert all(line["op"] in {"EQUAL", "INSERT"} for line in lines_right)
+    assert any(line["op"] == "DELETE" for line in lines_left)
+    assert any(line["op"] == "INSERT" for line in lines_right)
