@@ -223,7 +223,11 @@ async def health() -> dict:
 
 
 def _line_op(line: dict, blocks: list[dict]) -> str:
-    """Вернуть операцию diff для строки колонтитула."""
+    """Вернуть операцию diff для строки колонтитула.
+
+    Диапазоны `char_start`/`char_end` строки и блоков должны относиться к
+    одному потоку одной панели; блоки другой панели в `blocks` не передаются.
+    """
     for block in blocks:
         if (
             block["char_start"] < line["char_end"]
@@ -239,15 +243,14 @@ def _annotate_zone_ops(data_a: dict, data_b: dict, zone: str) -> None:
     field = f"{zone}_lines"
     for zone_page in pages:
         page_no = zone_page["page_number"]
-        blocks = [
-            block
-            for panel in ("left_panel", "right_panel")
-            for block in zone_page[panel]["blocks"]
-            if block["op"] in ("DELETE", "INSERT")
-        ]
-        for document in (data_a, data_b):
+        for document, panel in ((data_a, "left_panel"), (data_b, "right_panel")):
             if page_no > len(document["pages"]):
                 continue
+            blocks = [
+                block
+                for block in zone_page[panel]["blocks"]
+                if block["op"] in ("DELETE", "INSERT")
+            ]
             for line in document["pages"][page_no - 1][field]:
                 line["op"] = _line_op(line, blocks)
 
