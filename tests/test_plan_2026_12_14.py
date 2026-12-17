@@ -170,8 +170,11 @@ def test_line_ends_at_gap_not_at_badge_center(
     x2, y2 = _path_end(
         page.locator("svg.arrow-layer path.arrow-path").first.get_attribute("d")
     )
-    expected_x = layer_box["x"] + (bbox[0] + bbox[2]) / 2 - svg_box["x"]
-    expected_y = layer_box["y"] + (bbox[1] + bbox[3]) / 2 + offset - svg_box["y"]
+    # После P0.3 слой масштабирован: смещения из PDF-пойнтов умножаются на k.
+    page_width = payload["coords_right"]["pages"][page_num - 1]["width"]
+    k = layer_box["width"] / page_width
+    expected_x = layer_box["x"] + ((bbox[0] + bbox[2]) / 2) * k - svg_box["x"]
+    expected_y = layer_box["y"] + ((bbox[1] + bbox[3]) / 2 + offset) * k - svg_box["y"]
     assert abs(x2 - expected_x) <= 4
     assert abs(y2 - expected_y) <= 4
 

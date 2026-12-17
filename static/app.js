@@ -37,6 +37,7 @@ const state = {
   activePageB: 1,
   isScrolling: false, // защита от рекурсии при синхронном скроллинге
   scale: 1.0, // масштаб рендера страниц (1 PDF-пойнт = 1 пиксель canvas)
+  displayScale: 1.0, // визуальный масштаб пары canvas + diff-слой (CSS transform)
   // Координаты всех слов панели по unit_id — якоря для линий (включая EQUAL).
   anchorBoxes: { A: new Map(), B: new Map() },
   arrowLayer: null, // один SVG-слой поверх обеих панелей
@@ -108,8 +109,8 @@ export function initApp() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") hideArrow();
   });
-  window.addEventListener("resize", scheduleArrowUpdate);
-  state.resizeObserver = new ResizeObserver(scheduleArrowUpdate);
+  window.addEventListener("resize", handleViewportResize);
+  state.resizeObserver = new ResizeObserver(handleViewportResize);
   state.resizeObserver.observe(panelA);
   state.resizeObserver.observe(panelB);
 
@@ -169,6 +170,9 @@ async function comparePdfs(fileA, fileB) {
     // Вставляем спейсеры для синхронизации скроллинга противоположных окон
     insertDiffSpacers();
 
+    // Подгоняем визуальный размер страниц под доступную ширину панелей
+    applyDisplayScale(true);
+
     // Активируем ИИ-кнопки
     document.getElementById("btnAiAnalyze").disabled = false;
     document.getElementById("btnAiPageReport").disabled = false;
@@ -217,6 +221,13 @@ async function renderPage(pdfDoc, pageNum, container, panelKey, renderedMap) {
   pageWrap.className = "page-wrap relative";
   pageWrap.dataset.pageNum = pageNum;
 
+  // Обёртка масштабирования: canvas и слой меняют видимый размер одной парой.
+  // Базовые размеры — в PDF-пойнтах (state.scale = 1), transform задаёт k.
+  const pageScale = document.createElement("div");
+  pageScale.className = "page-scale";
+  pageScale.style.width = `${viewport.width}px`;
+  pageScale.style.height = `${viewport.height}px`;
+
   // Canvas — визуальная подложка страницы (pdf.js)
   const canvas = document.createElement("canvas");
   canvas.className = "page-canvas";
@@ -232,8 +243,9 @@ async function renderPage(pdfDoc, pageNum, container, panelKey, renderedMap) {
   diffLayer.style.width = `${viewport.width}px`;
   diffLayer.style.height = `${viewport.height}px`;
 
-  pageWrap.appendChild(canvas);
-  pageWrap.appendChild(diffLayer);
+  pageScale.appendChild(canvas);
+  pageScale.appendChild(diffLayer);
+  pageWrap.appendChild(pageScale);
   container.appendChild(pageWrap);
 
   // Рендер страницы на canvas
@@ -243,7 +255,79 @@ async function renderPage(pdfDoc, pageNum, container, panelKey, renderedMap) {
   };
   await page.render(renderContext).promise;
 
-  renderedMap.set(pageNum, { canvas, diffLayer, pageWrap, viewport, page });
+  renderedMap.set(pageNum, {
+    canvas,
+    diffLayer,
+    pageScale,
+    pageWrap,
+    viewport,
+    page,
+  });
+}
+
+// -------------------- Адаптивный масштаб страниц --------------------
+
+/**
+ * Вычислить общий коэффициент масштаба для обеих панелей.
+ * Источник — доступная ширина контейнера; потолок 1 (без увеличения растра).
+ * Один коэффициент на все страницы и обе панели: при разных MediaBox каждая
+ * страница сохраняет свои пропорции, но не растягивается до чужой ширины.
+ *
+ * @returns {number} Коэффициент визуального масштаба 0 < k ≤ 1.
+ */
+function computeDisplayScale() {
+  let scale = 1;
+  for (const panelKey of ["A", "B"]) {
+    const container = document.getElementById(`canvasContainer${panelKey}`);
+    const available = container.clientWidth;
+    if (!available) continue;
+    const renderedMap = panelKey === "A"
+      ? state.renderedPagesA
+      : state.renderedPagesB;
+    for (const entry of renderedMap.values()) {
+      if (entry.viewport.width > 0) {
+        scale = Math.min(scale, available / entry.viewport.width);
+      }
+    }
+  }
+  return Math.min(scale, 1);
+}
+
+/**
+ * Применить коэффициент к паре canvas + diff-слой и потоковой области.
+ * transform не влияет на layout, поэтому .page-wrap получает явные размеры
+ * pageWidth·k × pageHeight·k — иначе ломаются offsetTop и скролл.
+ * force нужен после нового сравнения: свежесозданные страницы должны получить
+ * transform, даже если коэффициент совпадает с предыдущим.
+ *
+ * @param {boolean} force - Применить даже при неизменившемся коэффициенте.
+ */
+function applyDisplayScale(force = false) {
+  const scale = computeDisplayScale();
+  if (!force && Math.abs(scale - state.displayScale) < 1e-6) return;
+  state.displayScale = scale;
+  for (const map of [state.renderedPagesA, state.renderedPagesB]) {
+    for (const entry of map.values()) {
+      entry.pageScale.style.transform = `scale(${scale})`;
+      entry.pageWrap.style.width = `${entry.viewport.width * scale}px`;
+      entry.pageWrap.style.height = `${entry.viewport.height * scale}px`;
+    }
+  }
+}
+
+/**
+ * Пересчёт на resize: только коэффициент и размеры обёрток, без сравнения,
+ * пересчёта diff и повторного рендера PDF. Скролл и линия сохраняются.
+ */
+function handleViewportResize() {
+  const panelA = document.getElementById("panelA");
+  const panelB = document.getElementById("panelB");
+  const scrollA = panelA.scrollTop;
+  const scrollB = panelB.scrollTop;
+  applyDisplayScale();
+  panelA.scrollTop = scrollA;
+  panelB.scrollTop = scrollB;
+  scheduleArrowUpdate();
 }
 
 // -------------------- Нанесение diff на панель --------------------
@@ -375,8 +459,10 @@ function buildDiffWordsHtml(pageNum, panelKey, startBlockIdx = 0) {
   );
   const endBlockIdx = mapWordsToOps(words, blocks, startBlockIdx, movedByUnit);
 
-  const vp = state.renderedPagesA.get(pageNum) ||
-             state.renderedPagesB.get(pageNum);
+  const renderedMap = panelKey === "A"
+    ? state.renderedPagesA
+    : state.renderedPagesB;
+  const vp = renderedMap.get(pageNum);
   if (!vp) return { html: "", blockIdx: endBlockIdx, anchors: new Map() };
 
   const anchors = new Map();
@@ -607,9 +693,11 @@ function anchorClientCenter(panelKey, unitId) {
   const entry = renderedMap.get(anchor.pageNum);
   if (!entry) return null;
   const rect = entry.diffLayer.getBoundingClientRect();
+  // rect слоя уже масштабирован — смещения из PDF-пойнтов тоже масштабируем.
+  const k = state.displayScale;
   return {
-    x: rect.left + (anchor.bbox[0] + anchor.bbox[2]) / 2,
-    y: rect.top + (anchor.bbox[1] + anchor.bbox[3]) / 2,
+    x: rect.left + ((anchor.bbox[0] + anchor.bbox[2]) / 2) * k,
+    y: rect.top + ((anchor.bbox[1] + anchor.bbox[3]) / 2) * k,
   };
 }
 
@@ -628,7 +716,9 @@ function findArrowTarget() {
   }
   if (active.anchorId) {
     const point = anchorClientCenter(active.targetPanelKey, active.anchorId);
-    if (point) return { x: point.x, y: point.y + active.offsetY };
+    if (point) {
+      return { x: point.x, y: point.y + active.offsetY * state.displayScale };
+    }
   }
   // Цель не найдена: линию не рисуем (fallback на первую страницу убран).
   return null;

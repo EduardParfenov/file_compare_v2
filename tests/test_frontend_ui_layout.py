@@ -248,6 +248,11 @@ def test_comparison_panels_scroll_internally(browser_page, pdf_files):
     pdf_a, pdf_b = pdf_files
     mark = len(js_errors)
 
+    # При fit-to-width одна страница короче панели: уменьшаем высоту окна, чтобы
+    # проверяемая область всё равно имела вертикальную прокрутку.
+    page.set_viewport_size({"width": 1280, "height": 500})
+    page.wait_for_timeout(200)
+
     _compare_documents(page, pdf_a, pdf_b)
     page.wait_for_selector(".page-canvas", timeout=15000)
 
@@ -262,6 +267,9 @@ def test_comparison_panels_scroll_internally(browser_page, pdf_files):
             window_y: window.scrollY,
         };
     }""")
+
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.wait_for_timeout(200)
 
     assert scroll["panel_scroll_h"] > scroll["panel_client_h"], scroll
     assert scroll["panel_top"] > 0, scroll

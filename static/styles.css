@@ -21,10 +21,17 @@ main {
   margin-bottom: 1.5rem;
 }
 
-/* Canvas страница — рендер pdf.js, визуальная подложка */
+/* Обёртка общего масштаба: canvas и diff-слой меняют размер одной парой.
+   transform не влияет на layout, поэтому потоковую область задаёт .page-wrap. */
+.page-scale {
+  position: relative;
+  transform-origin: 0 0;
+}
+
+/* Canvas страница — рендер pdf.js, визуальная подложка.
+   Размер задаётся inline в PDF-пойнтах, видимый масштаб — через .page-scale. */
 .page-canvas {
   display: block;
-  max-width: 100%;
   height: auto;
 }
 
