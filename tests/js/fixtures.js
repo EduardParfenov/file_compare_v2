@@ -69,28 +69,42 @@ export function compareResult({
   footerLinesA = [],
   headerLinesB = [],
   footerLinesB = [],
+  pages = null,
 } = {}) {
-  const page = (words, header_lines, footer_lines) => ({
-    page_number: 1,
+  // По умолчанию — прежняя одна страница 600×800: старые тесты не меняются.
+  const specs = pages ?? [
+    {
+      width: 600,
+      height: 800,
+      wordsA: leftWords,
+      wordsB: rightWords,
+      headerLinesA,
+      footerLinesA,
+      headerLinesB,
+      footerLinesB,
+    },
+  ];
+  const page = (index, spec, panel) => ({
+    page_number: index + 1,
     text: "x",
-    width: 600,
-    height: 800,
-    words,
+    width: spec.width,
+    height: spec.height,
+    words: panel === "A" ? (spec.wordsA ?? []) : (spec.wordsB ?? []),
     blocks: [],
-    header_lines,
-    footer_lines,
+    header_lines: panel === "A" ? (spec.headerLinesA ?? []) : (spec.headerLinesB ?? []),
+    footer_lines: panel === "A" ? (spec.footerLinesA ?? []) : (spec.footerLinesB ?? []),
   });
   return {
     ok: true,
     left_panel: { blocks: leftBlocks, html: "" },
     right_panel: { blocks: rightBlocks, html: "" },
     coords_left: {
-      page_count: 1,
-      pages: [page(leftWords, headerLinesA, footerLinesA)],
+      page_count: specs.length,
+      pages: specs.map((spec, index) => page(index, spec, "A")),
     },
     coords_right: {
-      page_count: 1,
-      pages: [page(rightWords, headerLinesB, footerLinesB)],
+      page_count: specs.length,
+      pages: specs.map((spec, index) => page(index, spec, "B")),
     },
     summary: {
       equal_chars: 0,
@@ -101,8 +115,8 @@ export function compareResult({
     meta: {
       file_a: "a.pdf",
       file_b: "b.pdf",
-      page_count_a: 1,
-      page_count_b: 1,
+      page_count_a: specs.length,
+      page_count_b: specs.length,
     },
   };
 }
@@ -135,24 +149,43 @@ const DOM = `
  * Смонтировать настоящий фронтенд с подменёнными данными сравнения.
  * Вход: результат /api/v1/compare. Возвращает element-хелперы и функцию перезагрузки.
  */
-export async function mountApp(result) {
+export async function mountApp(
+  result,
+  { pageSizes = null, panelWidths = {} } = {}
+) {
   document.body.innerHTML = DOM;
   const style = document.createElement("style");
   style.textContent = readFileSync(STYLES_PATH, "utf8");
   document.head.appendChild(style);
 
-  const fakePage = {
-    getViewport: () => ({ width: 600, height: 800 }),
+  const sizes = pageSizes ?? (result.coords_left.pages ?? []).map((p) => ({
+    width: p.width,
+    height: p.height,
+  }));
+  const fakePageFor = (width, height) => ({
+    getViewport: () => ({ width, height }),
     render: () => ({ promise: Promise.resolve() }),
-  };
+  });
   const fakeDoc = {
-    getPage: async () => fakePage,
-    numPages: 1,
+    getPage: async (pageNum) => {
+      const size = sizes[pageNum - 1] ?? sizes[0] ?? { width: 600, height: 800 };
+      return fakePageFor(size.width, size.height);
+    },
+    numPages: sizes.length || 1,
   };
   globalThis.pdfjsLib = {
     getDocument: () => ({ promise: Promise.resolve(fakeDoc) }),
   };
   globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => result }));
+
+  // jsdom не считает layout: доступную ширину панелей задаём явно.
+  for (const [panelKey, width] of Object.entries(panelWidths)) {
+    const container = document.getElementById(`canvasContainer${panelKey}`);
+    Object.defineProperty(container, "clientWidth", {
+      configurable: true,
+      value: width,
+    });
+  }
 
   for (const id of ["fileA", "fileB"]) {
     const input = document.getElementById(id);
@@ -178,7 +211,12 @@ export async function mountApp(result) {
   panelA.scrollTop = 0;
   panelB.scrollTop = 0;
 
-  return { panelA, panelB };
+  return {
+    panelA,
+    panelB,
+    fetch: globalThis.fetch,
+    sizes,
+  };
 }
 
 export function click(el) {
