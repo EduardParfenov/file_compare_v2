@@ -101,9 +101,12 @@ describe("3. Блоки без якоря не создают линию", () =>
     expect(lines()).toHaveLength(1);
   });
 
-  it("3.8 в интерфейсе есть легенда состояния «пара не определена»", async () => {
+  it("3.8 легенда «Пунктир — пара не определена» удалена из интерфейса", async () => {
+    // По замечанию пользователя 2026-12-21 легенда убрана совсем; состояние
+    // на самих блоках (title/aria-label) сохраняется — проверяется в 3.1.
     await mountApp(unpairedResult());
 
-    expect(document.body.textContent).toMatch(/Пара не определена|Пунктир/);
+    expect(document.querySelector(".diff-legend")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Пунктир/);
   });
 });
