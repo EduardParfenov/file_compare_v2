@@ -35,5 +35,12 @@
 
 ## 4. Приёмка и архивация
 
-- [ ] 4.1 Создать ветку `fix/ai-panel-responsive-width` от `main`, открыть PR в `main` (только после явного разрешения пользователя на git-команды), дождаться зелёного CI и зафиксировать ID PR и ссылки на прогоны. Прямой push в `main` не выполнять.
-- [ ] 4.2 После подтверждения приёмки фактами GitHub закрыть задачи и заархивировать change в том же PR до слияния, затем удалить рабочую ветку локально и удалённо; канонический порядок `AGENTS.md` §10 соблюсти.
+- [x] 4.1 Создать ветку `fix/ai-panel-responsive-width` от `main`, открыть PR в `main`, дождаться зелёного CI и зафиксировать ID PR и ссылки на прогоны. Прямой push в `main` не выполнять.
+- [x] 4.2 После подтверждения приёмки фактами GitHub закрыть задачи и заархивировать change в том же PR до слияния, затем удалить рабочую ветку локально и удалённо; канонический порядок `AGENTS.md` §10 соблюсти.
+
+## Факт приёмки (2026-12-21)
+
+- **Pull request:** #23 — https://github.com/EduardParfenov/file_compare_v2/pull/23 (head `fix-ai-panel-responsive-width`, base `main`), коммит `91b04b1`.
+- **Прогон проверки:** GitHub Actions run `50749788875` — job `js-tests` — SUCCESS (16 с) https://github.com/EduardParfenov/file_compare_v2/actions/runs/50749788875/job/156603840868; job `pytest` — SUCCESS (4 мин 9 с) https://github.com/EduardParfenov/file_compare_v2/actions/runs/50749788875/job/156603840335.
+- **Локальные проверки перед пушем:** `pytest -q` — 167 passed, 4 warnings; `npm test` — 44 passed; `ruff check .`, `ruff format --check .`, `node --check static/app.js` — без ошибок; `openspec validate fix-ai-panel-responsive-width --strict` — valid; `openspec validate --specs` — 5 passed, 0 failed.
+- **Порядок:** задачи закрыты и change заархивирован в PR #23 до слияния, канонический порядок `AGENTS.md` §10 соблюдён; прямой push в `main` не выполнялся.
