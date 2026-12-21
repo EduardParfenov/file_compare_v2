@@ -127,12 +127,12 @@ const DOM = `
   <input type="file" id="fileB" />
   <button id="btnCompare">Сравнить</button>
   <div id="statusBar"></div>
+  <button id="aiPanelHeader" aria-controls="aiPanel" aria-expanded="true" aria-label="Свернуть панель ИИ аналитики"><span id="aiPanelToggle">▲</span></button>
 </header>
 <main>
   <div id="panelA"><div id="canvasContainerA"></div></div>
   <div id="panelB"><div id="canvasContainerB"></div></div>
   <aside id="aiPanel">
-    <div id="aiPanelHeader"><span id="aiPanelToggle"></span></div>
     <div id="aiPanelContent">
       <textarea id="aiSystemPrompt"></textarea>
       <button id="btnAiAnalyze"></button>

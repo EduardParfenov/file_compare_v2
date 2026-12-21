@@ -18,7 +18,7 @@
 <body class="bg-gray-50 text-gray-900 h-screen overflow-hidden font-sans flex flex-col">
 
   <!-- Шапка: загрузка файлов и управление -->
-  <header class="bg-white border-b border-gray-200 px-6 py-3 flex flex-col md:flex-row md:items-center gap-4 z-10 shrink-0">
+  <header class="bg-white border-b border-gray-200 px-6 py-3 flex flex-col md:flex-row md:flex-wrap md:items-center gap-4 z-10 shrink-0">
     <div class="flex flex-col md:flex-row items-center gap-4">
       <label class="flex items-center gap-2 cursor-pointer bg-blue-600 text-white px-4 py-2 rounded-md font-medium hover:bg-blue-700 transition">
         <span>Оригинал (PDF)</span>
@@ -33,6 +33,11 @@
       </button>
     </div>
     <div id="statusBar" class="text-xs text-gray-500 mt-2 md:mt-0 ml-0 md:ml-auto"></div>
+    <!-- Шапка ИИ-панели вынесена в общий header: остаётся видимой при свёрнутой панели. -->
+    <button id="aiPanelHeader" type="button" class="w-80 shrink-0 ml-auto -mr-6 flex items-center justify-between px-4 py-2 bg-gray-800 text-gray-200 rounded-md border border-gray-700" aria-controls="aiPanel" aria-expanded="true" aria-label="Свернуть панель ИИ аналитики">
+      <span class="font-semibold flex items-center gap-2">🤖 AI аналитика</span>
+      <span id="aiPanelToggle" class="text-gray-400">▲</span>
+    </button>
   </header>
 
   <!-- Основная область: две панели сравнения + боковая панель ИИ -->
@@ -62,11 +67,7 @@
     </section>
 
     <!-- Боковая панель ИИ-аналитики (сворачиваемая) -->
-    <aside id="aiPanel" class="w-80 bg-gray-900 text-gray-200 flex flex-col border-l border-gray-700 transform transition-transform duration-300">
-      <div id="aiPanelHeader" class="flex items-center justify-between px-4 py-3 bg-gray-800 border-b border-gray-700 cursor-pointer hover:bg-gray-700 transition">
-        <span class="font-semibold flex items-center gap-2">🤖 AI Аналитика</span>
-        <span id="aiPanelToggle" class="text-gray-400">▲</span>
-      </div>
+    <aside id="aiPanel" class="w-80 bg-gray-900 text-gray-200 flex flex-col border-l border-gray-700">
       <div id="aiPanelContent" class="flex-1 overflow-y-auto p-4 space-y-4">
         <div class="mb-3">
           <label class="block text-xs font-medium text-gray-400 mb-1 uppercase tracking-wider">Системный промпт</label>

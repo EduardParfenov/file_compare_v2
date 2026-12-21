@@ -88,19 +88,24 @@ def test_ai_panel_toggle_collapses_and_expands(browser_page):
     assert page.is_visible("#aiPanelContent") is False
     assert page.inner_text("#aiPanelToggle").strip() == "▼"
 
-    page.click("#aiPanelToggle")
+    # Шапка переехала в общий <header> и остаётся видна в свёрнутом состоянии.
+    header = page.locator("#aiPanelHeader")
+    assert header.is_visible() is True
+    assert header.get_attribute("aria-expanded") == "false"
+    header.click()
     page.wait_for_timeout(300)
 
     # Панель снова развёрнута, индикатор вернулся в исходное состояние.
     assert page.is_visible("#aiPanelContent") is True
     assert page.inner_text("#aiPanelToggle").strip() == "▲"
+    assert header.get_attribute("aria-expanded") == "true"
 
-    # Клик по самой шапке (по заголовку) тоже переключает панель.
+    # Клик по самой шапке (по заголовку) тоже сворачивает панель.
     page.click("#aiPanelHeader")
     page.wait_for_timeout(300)
     assert page.is_visible("#aiPanelContent") is False
 
-    page.click("#aiPanelHeader")
+    header.click()
     page.wait_for_timeout(300)
     assert page.is_visible("#aiPanelContent") is True
 

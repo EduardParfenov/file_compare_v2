@@ -116,11 +116,6 @@ export function initApp() {
   ensureArrowLayer();
   bindAiPanel();
 
-  const legend = document.createElement("div");
-  legend.className = "diff-legend";
-  legend.textContent = "Пунктир — пара не определена";
-  document.querySelector("header")?.appendChild(legend);
-
   statusBar.textContent = "Готово к загрузке двух PDF-файлов.";
 }
 
@@ -1192,10 +1187,18 @@ async function generateAiPageReport() {
 // -------------------- Боковая панель ИИ (сворачивание) --------------------
 
 function toggleAiPanel() {
+  const panel = document.getElementById("aiPanel");
   const content = document.getElementById("aiPanelContent");
   const toggle = document.getElementById("aiPanelToggle");
+  const header = document.getElementById("aiPanelHeader");
   const hidden = content.classList.toggle("ui-hidden");
+  const label = hidden ? "Развернуть" : "Свернуть";
+
+  // Скрывается только отображение: поток SSE и уже полученный вывод не трогаем.
+  panel.classList.toggle("ai-panel-collapsed", hidden);
   toggle.textContent = hidden ? "▼" : "▲";
+  header.setAttribute("aria-expanded", String(!hidden));
+  header.setAttribute("aria-label", `${label} панель ИИ аналитики`);
 }
 
 // Отслеживаем активную страницу (для отчета по странице)
