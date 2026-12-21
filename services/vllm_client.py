@@ -7,8 +7,10 @@
 в боковую панель "AI Аналитика".
 
 Функции:
-- analyze_changes(text_diff, coords) -> потоковый текстовый разбор изменений
-- analyze_page(image_bytes, system_prompt) -> потоковый визуальный анализ страницы
+- VllmClient.stream_analysis(prompt, context=None) -> потоковый текстовый
+  разбор изменений по инструкции и опциональному контексту сравнения
+- VllmClient.stream_analysis_with_image(system_prompt, image_base64, ...)
+  -> потоковый визуальный анализ страницы
 """
 
 from __future__ import annotations
@@ -84,6 +86,22 @@ class VllmClientError(Exception):
     """Базовая ошибка взаимодействия с vLLM."""
 
 
+def _build_text_messages(prompt: str, context: str | None) -> list[dict[str, str]]:
+    """Собрать сообщения для текстового анализа.
+
+    Args:
+        prompt: Инструкция для модели.
+        context: Опциональные данные сравнения; пустое значение игнорируется.
+
+    Returns:
+        system-сообщение с инструкцией и, при наличии контекста, user-сообщение.
+    """
+    messages: list[dict[str, str]] = [{"role": "system", "content": prompt}]
+    if context:
+        messages.append({"role": "user", "content": context})
+    return messages
+
+
 class VllmClient:
     """Асинхронный клиент vLLM с поддержкой стриминга ответов."""
 
@@ -129,17 +147,18 @@ class VllmClient:
         self,
         prompt: str,
         *,
+        context: str | None = None,
         temperature: float = 0.3,
         max_tokens: int = 1024,
     ) -> AsyncIterator[str]:
         """Потоково получить ответ от vLLM по текстовому промпту.
 
-        Yields части ответа по мере генерации моделью, чтобы бэкенд мог
-        передавать их пользователю в реальном времени (SSE) без полной
-        буферизации.
+        Инструкция уходит в role `system`, контекст сравнения — в role `user`.
+        Без контекста сохраняется прежняя схема с единственным сообщением.
 
         Args:
             prompt: Системный + пользовательский промпт для анализа.
+            context: Опциональные данные сравнения (JSON).
             temperature: Температура генерации.
             max_tokens: Максимальное число токенов в ответе.
 
@@ -152,9 +171,7 @@ class VllmClient:
         try:
             stream = await self.client.chat.completions.create(
                 model=self.model,
-                messages=[
-                    {"role": "system", "content": prompt},
-                ],
+                messages=_build_text_messages(prompt, context),
                 temperature=temperature,
                 max_tokens=max_tokens,
                 stream=True,
