@@ -1106,10 +1106,50 @@ async function streamAiResponse(response) {
   }
 }
 
+/**
+ * Собрать компактный контекст результата сравнения для ИИ-анализа.
+ *
+ * В контекст входят сводка, метаданные и изменённые блоки обеих панелей.
+ * Координаты, HTML и полный текст не передаются: они не нужны для
+ * смыслового разбора и увеличивают размер запроса.
+ *
+ * @returns {string | null} JSON-строка контекста либо null без результата сравнения.
+ */
+function buildAiContext() {
+  const result = state.diffResult;
+  if (!result) return null;
+
+  const changes = [];
+  for (const [side, panel] of [
+    ["left", result.left_panel],
+    ["right", result.right_panel],
+  ]) {
+    for (const block of (panel && panel.blocks) || []) {
+      if (!block || block.op === "EQUAL") continue;
+      changes.push({
+        side,
+        op: block.op,
+        text: block.text || "",
+        char_start: block.char_start ?? null,
+        char_end: block.char_end ?? null,
+      });
+    }
+  }
+
+  return JSON.stringify({
+    summary: result.summary || {},
+    meta: result.meta || {},
+    changes,
+  });
+}
+
 async function runAiAnalysis() {
   const systemPrompt = document.getElementById("aiSystemPrompt").value ||
     "Проанализируй изменения между двумя версиями PDF-документа. Опиши, что было удалено, что добавлено и какие значения это имеет для смысла документа. Пиши по-русски, кратко и по существу.";
   const btn = document.getElementById("btnAiAnalyze");
+  const body = new URLSearchParams({ prompt: systemPrompt });
+  const context = buildAiContext();
+  if (context) body.set("context", context);
 
   resetAiOutput();
   btn.disabled = true;
@@ -1118,7 +1158,7 @@ async function runAiAnalysis() {
     const response = await fetch(`${API_BASE}/api/v1/analyze`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: `prompt=${encodeURIComponent(systemPrompt)}`,
+      body: body.toString(),
     });
 
     if (!response.ok) {
@@ -1154,16 +1194,27 @@ async function generateAiPageReport() {
   btn.disabled = true;
 
   try {
-    // Берём снимок текущей видимой страницы из левого окна (оригинал).
+    // Композит текущей страницы обеих версий: исходная A и изменённая B.
     const pageNum = state.activePageA || 1;
-    const entry = state.renderedPagesA.get(pageNum);
-    if (!entry) throw new Error("Страница не отрендерена");
+    const entryA = state.renderedPagesA.get(pageNum);
+    const entryB = state.renderedPagesB.get(pageNum);
+    if (!entryA) throw new Error("Страница A не отрендерена");
+    if (!entryB) throw new Error("Страница B не отрендерена");
+
+    const canvasA = entryA.canvas;
+    const canvasB = entryB.canvas;
+    const composite = document.createElement("canvas");
+    composite.width = canvasA.width + canvasB.width;
+    composite.height = Math.max(canvasA.height, canvasB.height);
+    const compositeCtx = composite.getContext("2d");
+    compositeCtx.drawImage(canvasA, 0, 0);
+    compositeCtx.drawImage(canvasB, canvasA.width, 0);
 
     const formData = new FormData();
     // Отправляем как файл (бэкенд принимает UploadFile + system_prompt)
-    const imageDataUrl = entry.canvas.toDataURL("image/png");
+    const imageDataUrl = composite.toDataURL("image/png");
     const blob = await (await fetch(imageDataUrl)).blob();
-    formData.append("image", blob, `page-${pageNum}.png`);
+    formData.append("image", blob, `page-${pageNum}-a-b.png`);
     formData.append("system_prompt", systemPrompt);
 
     const response = await fetch(`${API_BASE}/api/v1/ai-report-page`, {
