@@ -46,8 +46,24 @@
 
 ## 4. Приёмка и архивация по §10 AGENTS.md
 
-- [ ] 4.1 Открыть PR в `main` из отдельной ветки, дождаться зелёных `pytest` и
+- [x] 4.1 Открыть PR в `main` из отдельной ветки, дождаться зелёных `pytest` и
   `js-tests` с `--strict`, зафиксировать ID PR и ссылку на прогон.
-- [ ] 4.2 После подтверждения приёмки фактами GitHub закрыть задачи приёмки,
+- [x] 4.2 После подтверждения приёмки фактами GitHub закрыть задачи приёмки,
   синхронизировать дельту и заархивировать change **в том же PR до слияния**;
   удалить рабочую ветку после слияния.
+
+## Факт приёмки (2026-12-23)
+
+- **Pull request:** #27 — https://github.com/EduardParfenov/file_compare_v2/pull/27
+  (head `feature/strict-openspec-validation`, base `main`), коммит `7617700`.
+- **Прогон проверки:** GitHub Actions run `51327317245` — `js-tests` — SUCCESS
+  (9 с) https://github.com/EduardParfenov/file_compare_v2/actions/runs/51327317245/job/158565369802;
+  `pytest` — SUCCESS (4 мин 27 с, включая `openspec validate --specs --strict`
+  на свежем CLI раннера) https://github.com/EduardParfenov/file_compare_v2/actions/runs/51327317245/job/158565370274.
+- **Локальные проверки:** `pytest -q` — 172 passed; `npm test` — 49 passed;
+  `ruff check .`, `ruff format --check .` — без ошибок;
+  `openspec validate --specs --strict` — 5 passed, 0 failed;
+  `openspec validate strict-openspec-validation --strict` — valid.
+- **Порядок:** дельта синхронизирована в главные спецификации, задачи закрыты и
+  change перенесён в архив в PR #27 до слияния, канонический порядок §10
+  `AGENTS.md` соблюдён.
