@@ -56,11 +56,9 @@ jobs:
           ruff format --check
 
       - name: Валидировать артефакты OpenSpec
-        # openspec validate --specs — проверка артефактов (пункт P2.14).
-        # Без --strict: свежая версия OpenSpec CLI на раннере считает
-        # длинные требования (>500 символов) ошибкой при --strict, тогда как
-        # локальный CLI 1.12.0 выдаёт только INFO; расхождение — в P2.13.
-        run: openspec validate --specs
+        # openspec validate --specs --strict — строгая проверка артефактов
+        # (пункт P2.14); длинные требования вынесены в сценарии.
+        run: openspec validate --specs --strict
 
       - name: Установить браузер для end-to-end теста
         # Без браузера тест фронтенда помечается как пропущенный,
