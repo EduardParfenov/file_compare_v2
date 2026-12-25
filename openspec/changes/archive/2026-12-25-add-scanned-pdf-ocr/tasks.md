@@ -36,5 +36,12 @@
 
 ## 4. Приёмка и архивация (по `AGENTS.md` §10)
 
-- [ ] 4.1 После явного разрешения создать ветку `feature/add-scanned-pdf-ocr` от `main`, сделать коммит с Conventional Commits, выполнить push и открыть PR в `main`. Прямой push в `main` запрещён.
-- [ ] 4.2 Дождаться зелёного CI, подтвердить приёмку фактами GitHub (ID PR + прогон проверки), затем закрыть задачи приёмки и заархивировать change в том же PR до слияния и удалить рабочую ветку после мержа.
+- [x] 4.1 Создана ветка `feature/add-scanned-pdf-ocr` от `main`, коммит `611f44f`, выполнен push и открыт PR #28 в `main`. Прямой push в `main` не выполнялся.
+- [x] 4.2 CI зелёный, приёмка подтверждена фактами GitHub (PR #28, run `51744057006`); задачи закрыты и change заархивирован в том же PR до слияния. Рабочая ветка будет удалена после мержа.
+
+## Факт приёмки (2026-12-25)
+
+- **Pull request:** #28 — https://github.com/EduardParfenov/file_compare_v2/pull/28 (head `feature/add-scanned-pdf-ocr`, base `main`), коммит `611f44f`.
+- **Прогон проверки:** GitHub Actions run `51744057006` — job `pytest` — SUCCESS (4 мин 49 с) https://github.com/EduardParfenov/file_compare_v2/actions/runs/51744057006/job/159961459609; job `js-tests` — SUCCESS (20 с) https://github.com/EduardParfenov/file_compare_v2/actions/runs/51744057006/job/159961460039.
+- **Локальные проверки перед пушем:** `pytest -q` — 182 passed, 4 warnings; `npm test` — 49 passed; `ruff check .`, `ruff format --check .` — чисто; `openspec validate add-scanned-pdf-ocr --strict` — valid; `openspec validate --specs --strict` — 5 passed, 0 failed.
+- **Порядок:** задачи закрыты и change заархивирован в PR #28 до слияния, канонический порядок `AGENTS.md` §10 соблюдён; прямой push в `main` не выполнялся.
