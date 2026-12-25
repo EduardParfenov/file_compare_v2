@@ -39,6 +39,7 @@ DEFAULTS: dict[str, str] = {
     "FASTAPI_HOST": "0.0.0.0",
     "FASTAPI_PORT": "8000",
     "CORS_ORIGINS": "*",
+    "OCR_LANGUAGES": "rus+eng",
 }
 
 
@@ -79,6 +80,7 @@ class Settings:
     FASTAPI_HOST: str
     FASTAPI_PORT: int
     CORS_ORIGINS: str
+    OCR_LANGUAGES: str
     #: Признак того, что адрес эндпоинта ИИ-модели задан явно
     #: (в окружении оболочки или в файле `.env`), а не взят из дефолта.
     vllm_configured: bool = False
@@ -109,6 +111,7 @@ class Settings:
             FASTAPI_HOST=str(merged["FASTAPI_HOST"]),
             FASTAPI_PORT=port,
             CORS_ORIGINS=str(merged["CORS_ORIGINS"]),
+            OCR_LANGUAGES=str(merged["OCR_LANGUAGES"] or DEFAULTS["OCR_LANGUAGES"]),
             vllm_configured="VLLM_API_URL" in (values or {}),
         )
 

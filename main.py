@@ -40,7 +40,11 @@ from fastapi.staticfiles import StaticFiles
 from config import settings
 from services.alignment import align_units
 from services.diff_engine import compute_diff_with_coords, compute_zone_diff
-from services.pdf_handler import PdfHandlerError, extract_text_and_coords
+from services.pdf_handler import (
+    PdfHandlerError,
+    extract_text_and_coords,
+    normalize_scanned_pdf,
+)
 from services.vllm_client import VllmClientError, sanitize_error_text, vllm_client
 
 logger = logging.getLogger(__name__)
@@ -322,8 +326,15 @@ async def compare(
         path_b = await _save_upload_to_tmp(file_b)
         tmp_paths.extend([path_a, path_b])
 
-        data_a = extract_text_and_coords(path_a)
-        data_b = extract_text_and_coords(path_b)
+        ocr_path_a = await asyncio.to_thread(normalize_scanned_pdf, path_a)
+        ocr_path_b = await asyncio.to_thread(normalize_scanned_pdf, path_b)
+        if ocr_path_a != path_a:
+            tmp_paths.append(ocr_path_a)
+        if ocr_path_b != path_b:
+            tmp_paths.append(ocr_path_b)
+
+        data_a = extract_text_and_coords(ocr_path_a)
+        data_b = extract_text_and_coords(ocr_path_b)
 
         return JSONResponse(
             _compare_payload(data_a, data_b, file_a.filename, file_b.filename)

@@ -6,7 +6,9 @@
   через PyMuPDF (не зависит от пользовательских файлов в `input/`).
 - `pdf_a` / `pdf_b` — два временных PDF (исходная и измененная версия)
   для тестирования эндпоинта `/api/v1/compare`.
-- `pdf_no_text` — PDF без текстового слоя (отсканированный документ).
+- `pdf_no_text` — PDF без текстового слоя (пустая страница без изображения).
+- `make_scanned_pdf` / `make_mixed_pdf` — синтетические сканы и смешанный PDF
+  (страница с текстовым слоем + страница без текстового слоя) для OCR-тестов.
 - `live_server` — приложение, поднятое в фоновом потоке на свободном
   локальном порту (один сервер на всю сессию тестов).
 - `chromium_browser` — браузер Chromium для Playwright (один на модуль).
@@ -84,6 +86,71 @@ def make_pdf(tmp_path):
         page = doc.new_page()
         if text:
             page.insert_text((72, 72), text, fontsize=12)
+        doc.save(str(path))
+        doc.close()
+        return str(path)
+
+    return _create
+
+
+def _render_scan_png(text: str) -> tuple[bytes, float, float]:
+    """Отрендерить текстовую страницу в PNG для синтетического скана.
+
+    Args:
+        text: Текст, который должен быть виден на изображении скана.
+
+    Returns:
+        Кортеж (байты PNG, ширина страницы, высота страницы).
+    """
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 100), text, fontsize=18)
+    pix = page.get_pixmap(matrix=fitz.Matrix(2.0, 2.0))
+    width, height = page.rect.width, page.rect.height
+    doc.close()
+    return pix.tobytes("png"), width, height
+
+
+@pytest.fixture
+def make_scanned_pdf(tmp_path):
+    """Фабрика синтетического скана: изображение с текстом, без текстового слоя.
+
+    Returns:
+        Функция ``(text, filename) -> str`` с путём к созданному PDF.
+    """
+
+    def _create(
+        text: str = "Hello World\nThis is a scanned document.",
+        filename: str = "scan.pdf",
+    ) -> str:
+        png, width, height = _render_scan_png(text)
+        path = tmp_path / filename
+        doc = fitz.open()
+        page = doc.new_page(width=width, height=height)
+        page.insert_image(page.rect, stream=png)
+        doc.save(str(path))
+        doc.close()
+        return str(path)
+
+    return _create
+
+
+@pytest.fixture
+def make_mixed_pdf(tmp_path):
+    """Фабрика смешанного PDF: страница 1 с текстом, страница 2 без текстового слоя.
+
+    Returns:
+        Функция ``(filename) -> str`` с путём к созданному PDF.
+    """
+
+    def _create(filename: str = "mixed.pdf") -> str:
+        png, width, height = _render_scan_png("Scanned second page.")
+        path = tmp_path / filename
+        doc = fitz.open()
+        page_one = doc.new_page(width=width, height=height)
+        page_one.insert_text((72, 100), "Text layer page one.", fontsize=18)
+        page_two = doc.new_page(width=width, height=height)
+        page_two.insert_image(page_two.rect, stream=png)
         doc.save(str(path))
         doc.close()
         return str(path)

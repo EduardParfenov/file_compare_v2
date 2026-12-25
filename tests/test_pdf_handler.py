@@ -12,6 +12,7 @@
 """
 
 import fitz
+import pytest
 
 from services.pdf_handler import (
     PdfHandlerError,
@@ -95,13 +96,21 @@ def test_full_text_contains_page_text(pdf_a):
         assert page["text"] in data["full_text"]
 
 
-def test_pdf_no_text_raises_error(pdf_no_text):
-    """PDF без текстового слоя вызывает PdfHandlerError, а не ложные совпадения."""
-    try:
+def test_pdf_no_text_raises_error(pdf_no_text, monkeypatch):
+    """PDF без текстового слоя при сбое/недоступности OCR даёт PdfHandlerError.
+
+    Фикстура `pdf_no_text` — пустая страница без изображения: даже при
+    доступном OCR распознанного текста не возникает, поэтому ошибка обязательна.
+    Успешное распознавание скана с изображением проверяется в
+    `tests/test_scanned_pdf_ocr.py`.
+    """
+
+    def _ocr_unavailable(*args, **kwargs):
+        raise RuntimeError("OCR движок недоступен")
+
+    monkeypatch.setattr("services.pdf_handler.ocrmypdf.ocr", _ocr_unavailable)
+    with pytest.raises(PdfHandlerError):
         extract_text_and_coords(pdf_no_text)
-    except PdfHandlerError:
-        return
-    raise AssertionError("Ожидалась PdfHandlerError для PDF без текстового слоя")
 
 
 def test_render_page_to_png_returns_bytes(pdf_a):
