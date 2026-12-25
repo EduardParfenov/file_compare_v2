@@ -6,3 +6,4 @@ openai==1.40.0
 python-dotenv==1.0.0
 python-multipart==0.0.33
 httpx==0.27.2
+ocrmypdf==17.16.0

@@ -20,12 +20,17 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import tempfile
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
 import fitz  # PyMuPDF
+import ocrmypdf
+
+from config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -347,6 +352,84 @@ def _make_unit(
         "global_char_start": (line_item or {}).get("char_start"),
         "global_char_end": (line_item or {}).get("char_end"),
     }
+
+
+def _pages_without_text_layer(doc: fitz.Document) -> list[int]:
+    """Вернуть 1-based номера страниц без текстового слоя."""
+    return [
+        page_number
+        for page_number, page in enumerate(doc, 1)
+        if not page.get_text("text").strip()
+    ]
+
+
+def _remove_tmp(path: str) -> None:
+    """Удалить временный файл, зафиксировав неудачу в логе."""
+    try:
+        os.remove(path)
+    except OSError:
+        logger.debug("Не удалось удалить временный OCR-файл", exc_info=True)
+
+
+def _check_ocr_quality(ocr_path: str, pages: list[int]) -> None:
+    """Проверить, что на страницах после OCR есть читаемый текст."""
+    with fitz.open(ocr_path) as doc:
+        for page_no in pages:
+            page = doc[page_no - 1]
+            text = page.get_text("text").strip()
+            if not text or len(text) < 3 or not page.get_text("words"):
+                raise PdfHandlerError(
+                    f"Не удалось распознать страницу {page_no}: "
+                    "текст после OCR отсутствует или нечитаем."
+                )
+
+
+def normalize_scanned_pdf(pdf_path: str) -> str:
+    """Нормализовать PDF: OCR только для страниц без текстового слоя.
+
+    Args:
+        pdf_path: Путь к исходному PDF-файлу.
+
+    Returns:
+        Исходный путь, если страниц без текстового слоя нет, либо путь к
+        временному PDF с распознанным текстом (удаляется вызывающим кодом).
+
+    Raises:
+        PdfHandlerError: Если PDF не открывается, OCR завершился с ошибкой
+            либо распознанный текст отсутствует или нечитаем.
+    """
+    try:
+        with fitz.open(pdf_path) as doc:
+            empty_pages = _pages_without_text_layer(doc)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Не удалось открыть PDF для распознавания")
+        raise PdfHandlerError("Не удалось открыть PDF для распознавания.") from exc
+
+    if not empty_pages:
+        return pdf_path
+
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
+    ocr_path = tmp.name
+    tmp.close()
+    try:
+        ocrmypdf.ocr(
+            pdf_path,
+            ocr_path,
+            pages=",".join(str(page_no) for page_no in empty_pages),
+            language=settings.OCR_LANGUAGES,
+            optimize=0,
+        )
+        _check_ocr_quality(ocr_path, empty_pages)
+    except PdfHandlerError:
+        _remove_tmp(ocr_path)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Сбой OCR при нормализации PDF")
+        _remove_tmp(ocr_path)
+        raise PdfHandlerError(
+            f"Не удалось распознать страницу {empty_pages[0]}: сбой OCR."
+        ) from exc
+    return ocr_path
 
 
 def extract_text_and_coords(pdf_path: str) -> dict:
