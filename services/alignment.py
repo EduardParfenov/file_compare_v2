@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -162,10 +162,10 @@ def _same_hash_item(
     i: int,
     units_b: list[dict],
     j: int,
-    counts_a: Counter[str],
-    counts_b: Counter[str],
+    counts: tuple[Counter[str], Counter[str]],
 ) -> list[dict]:
     """Сопоставить юниты с одинаковым хешем, не ставя MOVED при дублях."""
+    counts_a, counts_b = counts
     source, target = units_a[i], units_b[j]
     text_hash = source["text_hash"]
     # Разное число вхождений — дубли неоднозначны, MOVED не ставится.
@@ -232,65 +232,148 @@ def _with_defaults(units: list[dict]) -> list[dict]:
     ]
 
 
+def _unique_hash_pairs(
+    units_a: list[dict],
+    units_b: list[dict],
+    counts_a: Counter[str],
+    counts_b: Counter[str],
+) -> list[tuple[int, int]]:
+    """Вернуть пары индексов с одинаковым уникальным ``text_hash``.
+
+    Args:
+        units_a: Юниты исходной версии.
+        units_b: Юниты изменённой версии.
+        counts_a: Счётчики хешей в исходной версии.
+        counts_b: Счётчики хешей в изменённой версии.
+
+    Returns:
+        Список пар ``(index_a, index_b)`` в порядке возрастания ``index_a``.
+    """
+    unique_b = {
+        unit["text_hash"]: index
+        for index, unit in enumerate(units_b)
+        if counts_b[unit["text_hash"]] == 1
+    }
+    return [
+        (index, unique_b[unit["text_hash"]])
+        for index, unit in enumerate(units_a)
+        if counts_a[unit["text_hash"]] == 1 and unit["text_hash"] in unique_b
+    ]
+
+
+def _unpaired_indices(start: int, end: int, used: set[int]) -> list[int]:
+    """Вернуть неиспользованные индексы интервала в порядке возрастания."""
+    return [index for index in range(start, end) if index not in used]
+
+
+def _finalize_items(
+    units_a: list[dict],
+    units_b: list[dict],
+    used_a: set[int],
+    used_b: set[int],
+    items: list[dict],
+) -> list[dict]:
+    """Добавить однозначные MOVED и оставшиеся DELETE/INSERT."""
+    moves = _leftover_moves(units_a, units_b, used_a, used_b)
+    moved_sources = {move["source_unit_id"] for move in moves}
+    moved_targets = {move["target_unit_id"] for move in moves}
+    result = [*items, *moves]
+    for index, unit in enumerate(units_a):
+        if index not in used_a and unit["unit_id"] not in moved_sources:
+            result.append(_item("DELETE", unit, None))
+    for index, unit in enumerate(units_b):
+        if index not in used_b and unit["unit_id"] not in moved_targets:
+            result.append(_item("INSERT", None, unit))
+    return result
+
+
+@dataclass
+class _AlignState:
+    """Состояние выравнивания: юниты, счётчики хешей, результат и индексы."""
+
+    units_a: list[dict]
+    units_b: list[dict]
+    counts_a: Counter[str]
+    counts_b: Counter[str]
+    items: list[dict] = field(default_factory=list)
+    used_a: set[int] = field(default_factory=set)
+    used_b: set[int] = field(default_factory=set)
+
+
+def _match_unique_hashes(state: _AlignState) -> None:
+    """Сопоставить однозначные пары с равным ``text_hash`` до опкодов."""
+    for i, j in _unique_hash_pairs(
+        state.units_a, state.units_b, state.counts_a, state.counts_b
+    ):
+        state.items.extend(
+            _same_hash_item(
+                state.units_a,
+                i,
+                state.units_b,
+                j,
+                (state.counts_a, state.counts_b),
+            )
+        )
+        state.used_a.add(i)
+        state.used_b.add(j)
+
+
+def _apply_opcodes(state: _AlignState, matcher: SequenceMatcher) -> None:
+    """Обработать ``equal``/``replace``, пропустив уже сопоставленные индексы."""
+    for tag, start_a, end_a, start_b, end_b in matcher.get_opcodes():
+        if tag not in ("equal", "replace"):
+            continue
+        indices_a = _unpaired_indices(start_a, end_a, state.used_a)
+        indices_b = _unpaired_indices(start_b, end_b, state.used_b)
+        for i, j in zip(indices_a, indices_b):
+            if tag == "equal":
+                state.items.extend(
+                    _same_hash_item(
+                        state.units_a,
+                        i,
+                        state.units_b,
+                        j,
+                        (state.counts_a, state.counts_b),
+                    )
+                )
+            else:
+                state.items.extend(_replace_items(state.units_a, i, state.units_b, j))
+            state.used_a.add(i)
+            state.used_b.add(j)
+
+
 def align_units(units_a: list[dict], units_b: list[dict]) -> list[dict[str, Any]]:
     """Выровнять юниты двух версий по хешам и текстовому окружению.
 
-    Сначала используется LCS по ``text_hash`` (через ``SequenceMatcher``),
-    затем нечёткое сопоставление блоков замены и, наконец, поиск
-    однозначных перемещений среди оставшихся юнитов. Решение о переносе
-    принимается по окружению текста и номеру страницы, а не по bbox
-    или ``text_index``.
+    Сначала сопоставляются однозначные пары с равным ``text_hash`` (1:1),
+    затем обрабатываются опкоды ``SequenceMatcher`` (LCS и нечёткие замены),
+    и наконец ищутся однозначные перемещения среди оставшихся юнитов.
+    Решение о переносе принимается по окружению текста и номеру страницы,
+    а не по bbox или ``text_index``.
 
     Args:
         units_a: Юниты исходной версии из ``pdf_handler``.
         units_b: Юниты изменённой версии из ``pdf_handler``.
 
     Returns:
-        Список словарей с ключами ``op``, ``unit_id``, ``source_unit_id``,
-        ``target_unit_id`` и координатами/внутренним diff.
+        Список словарей операций выравнивания с координатами и inner_diff.
     """
     units_a = _with_defaults(units_a)
     units_b = _with_defaults(units_b)
-    counts_a: Counter[str] = Counter(unit["text_hash"] for unit in units_a)
-    counts_b: Counter[str] = Counter(unit["text_hash"] for unit in units_b)
+    state = _AlignState(
+        units_a,
+        units_b,
+        Counter(unit["text_hash"] for unit in units_a),
+        Counter(unit["text_hash"] for unit in units_b),
+    )
     matcher = SequenceMatcher(
         None,
-        [unit["text_hash"] for unit in units_a],
-        [unit["text_hash"] for unit in units_b],
+        [unit["text_hash"] for unit in state.units_a],
+        [unit["text_hash"] for unit in state.units_b],
         autojunk=False,
     )
-    items: list[dict] = []
-    used_a: set[int] = set()
-    used_b: set[int] = set()
-
-    for tag, start_a, end_a, start_b, end_b in matcher.get_opcodes():
-        if tag == "equal":
-            for offset in range(end_a - start_a):
-                i, j = start_a + offset, start_b + offset
-                items.extend(
-                    _same_hash_item(units_a, i, units_b, j, counts_a, counts_b)
-                )
-                used_a.add(i)
-                used_b.add(j)
-        elif tag == "replace":
-            for offset in range(min(end_a - start_a, end_b - start_b)):
-                i, j = start_a + offset, start_b + offset
-                items.extend(_replace_items(units_a, i, units_b, j))
-                used_a.add(i)
-                used_b.add(j)
-        # Блоки delete/insert оставляем неразмеченными: среди них могут
-        # оказаться однозначные перемещения с другим порядком следования.
-
-    # Сначала ищем однозначные MOVED, затем помечаем остальное как DELETE/INSERT.
-    moves = _leftover_moves(units_a, units_b, used_a, used_b)
-    moved_sources = {move["source_unit_id"] for move in moves}
-    moved_targets = {move["target_unit_id"] for move in moves}
-    items.extend(moves)
-
-    for index, unit in enumerate(units_a):
-        if index not in used_a and unit["unit_id"] not in moved_sources:
-            items.append(_item("DELETE", unit, None))
-    for index, unit in enumerate(units_b):
-        if index not in used_b and unit["unit_id"] not in moved_targets:
-            items.append(_item("INSERT", None, unit))
-    return items
+    _match_unique_hashes(state)
+    _apply_opcodes(state, matcher)
+    return _finalize_items(
+        state.units_a, state.units_b, state.used_a, state.used_b, state.items
+    )
