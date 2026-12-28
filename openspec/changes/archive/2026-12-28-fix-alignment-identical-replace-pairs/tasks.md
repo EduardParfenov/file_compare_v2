@@ -86,6 +86,13 @@
 
 ## 5. Приёмка и архивация (по `AGENTS.md` §10)
 
-- [ ] 5.1 Отдельная ветка `feature/fix-alignment-identical-replace-pairs` от `main`, коммит и push выполняются **только после явного разрешения пользователя**; прямой push в `main` запрещён.
-- [ ] 5.2 Создать PR в `main` (только после явного разрешения); дождаться зелёного CI и зафиксировать факт приёмки (ID PR + ссылка на прогон проверки).
-- [ ] 5.3 Закрыть задачи приёмки и заархивировать change **в том же PR** до слияния; затем выполнить слияние на GitHub и удалить рабочую ветку.
+- [x] 5.1 Отдельная ветка `feature/fix-alignment-identical-replace-pairs` от `main`, коммит `2d73738` и push в `origin` выполнены с явного разрешения пользователя; прямой push в `main` не выполнялся.
+- [x] 5.2 PR #30 в `main` создан с явного разрешения; CI зелёный, факт приёмки зафиксирован ниже (ID PR + ссылки на прогон проверки).
+- [x] 5.3 Задачи приёмки закрыты и change переносится в архив **в том же PR #30 до слияния**; слияние на GitHub и удаление рабочей ветки выполняются отдельно после подтверждения приёмки.
+
+## Факт приёмки (2026-12-28)
+
+- **Pull request:** #30 — https://github.com/EduardParfenov/file_compare_v2/pull/30 (head `feature/fix-alignment-identical-replace-pairs`, base `main`), коммит `2d73738`.
+- **Прогон проверки:** GitHub Actions run `52283684673` — job `pytest` — SUCCESS (4 мин 35 с) https://github.com/EduardParfenov/file_compare_v2/actions/runs/52283684673/job/161689822866; job `js-tests` — SUCCESS (13 с) https://github.com/EduardParfenov/file_compare_v2/actions/runs/52283684673/job/161689821790.
+- **Локальные проверки перед пушем:** `pytest -q` — 207 passed, 4 warnings; `npm test` — 49 passed; `ruff check .` и `ruff format --check .` — чисто; `openspec validate fix-alignment-identical-replace-pairs --strict` — valid; `openspec validate --specs --strict` — 5 passed, 0 failed.
+- **Порядок:** задачи приёмки закрыты и change заархивирован в PR #30 до слияния, канонический порядок `AGENTS.md` §10 соблюдён; прямой push в `main` не выполнялся.
