@@ -42,8 +42,9 @@ from services.alignment import align_units
 from services.diff_engine import compute_diff_with_coords, compute_zone_diff
 from services.pdf_handler import (
     PdfHandlerError,
-    extract_text_and_coords,
     normalize_scanned_pdf,
+    pages_without_text_layer,
+    prepare_ocr_pair,
 )
 from services.vllm_client import VllmClientError, sanitize_error_text, vllm_client
 
@@ -306,6 +307,34 @@ def _compare_payload(
     }
 
 
+def _cleanup_tmp_paths(tmp_paths: list[str]) -> None:
+    """Удалить временные файлы загрузок и OCR, зафиксировав неудачу в логе."""
+    for path in tmp_paths:
+        try:
+            os.remove(path)
+        except OSError:
+            logger.debug("Не удалось удалить временный файл", exc_info=True)
+
+
+async def _normalize_uploads(
+    path_a: str, path_b: str
+) -> tuple[str, set[int], str, set[int]]:
+    """Определить страницы без текстового слоя и выполнить OCR вне event loop.
+
+    Args:
+        path_a: Путь к временному файлу версии А.
+        path_b: Путь к временному файлу версии Б.
+
+    Returns:
+        Кортеж ``(ocr_path_a, ocr_pages_a, ocr_path_b, ocr_pages_b)``.
+    """
+    pages_a = set(await asyncio.to_thread(pages_without_text_layer, path_a))
+    pages_b = set(await asyncio.to_thread(pages_without_text_layer, path_b))
+    ocr_path_a = await asyncio.to_thread(normalize_scanned_pdf, path_a)
+    ocr_path_b = await asyncio.to_thread(normalize_scanned_pdf, path_b)
+    return ocr_path_a, pages_a, ocr_path_b, pages_b
+
+
 @app.post("/api/v1/compare")
 async def compare(
     file_a: UploadFile = File(..., description="Исходная версия PDF"),
@@ -313,12 +342,9 @@ async def compare(
 ) -> JSONResponse:
     """Сравнить два PDF-файла и вернуть Git Split Diff для двух панелей.
 
-    Тело запроса: multipart/form-data с полями file_a и file_b.
-    Ответ содержит ``left_panel`` / ``right_panel`` / ``coords_left`` /
-    ``coords_right`` / ``meta`` и ``summary``. В строках ``header_lines`` /
-    ``footer_lines`` проставлено поле ``op`` для подсветки; zone-diff массивы
-    и счётчик ``header_footer_chars`` в ответ не входят. Блоки ``MOVED`` и
-    счётчик ``moved_chars`` сохраняются.
+    Принимает multipart с ``file_a``/``file_b``; возвращает панели, координаты,
+    ``summary`` и ``meta``, а ``op`` колонтитулов — в ``header_lines``/
+    ``footer_lines``. Zone-diff массивы и ``header_footer_chars`` не входят.
     """
     tmp_paths = []
     try:
@@ -326,15 +352,17 @@ async def compare(
         path_b = await _save_upload_to_tmp(file_b)
         tmp_paths.extend([path_a, path_b])
 
-        ocr_path_a = await asyncio.to_thread(normalize_scanned_pdf, path_a)
-        ocr_path_b = await asyncio.to_thread(normalize_scanned_pdf, path_b)
+        ocr_path_a, ocr_pages_a, ocr_path_b, ocr_pages_b = await _normalize_uploads(
+            path_a, path_b
+        )
         if ocr_path_a != path_a:
             tmp_paths.append(ocr_path_a)
         if ocr_path_b != path_b:
             tmp_paths.append(ocr_path_b)
 
-        data_a = extract_text_and_coords(ocr_path_a)
-        data_b = extract_text_and_coords(ocr_path_b)
+        data_a, data_b = await asyncio.to_thread(
+            prepare_ocr_pair, ocr_path_a, ocr_path_b, ocr_pages_a, ocr_pages_b
+        )
 
         return JSONResponse(
             _compare_payload(data_a, data_b, file_a.filename, file_b.filename)
@@ -346,11 +374,7 @@ async def compare(
             status_code=500, detail=f"Внутренняя ошибка при сравнении: {exc}"
         )
     finally:
-        for p in tmp_paths:
-            try:
-                os.remove(p)
-            except OSError:
-                pass
+        _cleanup_tmp_paths(tmp_paths)
 
 
 # --- Роут: потоковый ИИ-анализ изменений (текстовый diff) ---

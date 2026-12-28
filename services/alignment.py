@@ -107,12 +107,22 @@ def _context_window(units: list[dict], index: int, side: str) -> set[str]:
     return {unit["text_hash"] for unit in neighbors}
 
 
+def _context_hashes(units: list[dict], index: int, side: str) -> set[str]:
+    """Вернуть хеши контекста из исходного потока либо из видимых юнитов."""
+    unit = units[index]
+    field = "context_before_hashes" if side == "before" else "context_after_hashes"
+    if field in unit:
+        return set(unit[field] or [])
+    return _context_window(units, index, side)
+
+
 def _same_context(units_a: list[dict], i: int, units_b: list[dict], j: int) -> bool:
     """Сравнить текстовое окружение юнитов в двух версиях.
 
     Учитываются зона, номер страницы и хеши соседей до/после в радиусе
-    ``CONTEXT_RADIUS``. bbox и ``text_index`` не участвуют: разное разбиение
-    строк и смещение вёрстки не являются перемещением текста.
+    ``CONTEXT_RADIUS``. При наличии исходного контекста (до подавления
+    OCR-шума) используются его хеши, чтобы отсечение шума не меняло
+    решение о переносе. bbox и ``text_index`` не участвуют.
     """
     source, target = units_a[i], units_b[j]
     if source.get("zone", "main") != target.get("zone", "main"):
@@ -122,8 +132,8 @@ def _same_context(units_a: list[dict], i: int, units_b: list[dict], j: int) -> b
     matched = False
     has_neighbors = False
     for side in ("before", "after"):
-        hashes_a = _context_window(units_a, i, side)
-        hashes_b = _context_window(units_b, j, side)
+        hashes_a = _context_hashes(units_a, i, side)
+        hashes_b = _context_hashes(units_b, j, side)
         if hashes_a or hashes_b:
             has_neighbors = True
         # Односторонняя граница — признак смены позиции в тексте.

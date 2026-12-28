@@ -57,7 +57,9 @@ def test_zone_lines_carry_ops(client, tmp_path: Path) -> None:
         doc = fitz.open()
         page = doc.new_page(width=595, height=842)
         page.insert_text((72, 120), "Main text", fontsize=12)
-        page.insert_text((72, 790), footer, fontsize=10)
+        # Одностраничный документ: колонтитул в строгой полосе 30 pt (дельта
+        # improve-scanned-ocr-quality); строка на 56 pt от края — уже тело.
+        page.insert_text((72, 820), footer, fontsize=10)
         doc.save(str(path))
         doc.close()
         paths.append(str(path))

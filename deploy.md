@@ -5,16 +5,17 @@
 на Docker/Nginx. Ссылка на этот файл фиксируется в `design.md` change'ов, затрагивающих
 окружение; архивные артефакты при этом не переписываются.
 
-Текущее состояние: код и зависимости OCR реализованы в change'е
-`add-scanned-pdf-ocr` (ожидает приёмки в `main`). В локальном рабочем дереве
-новый код уже работает и доступен для проверки в браузере; на сервере,
-разворачиваемом из `main`, до слияния PR остаётся предыдущая версия.
+Текущее состояние: автоматический OCR принят в `main` (change
+`add-scanned-pdf-ocr`, PR #28) и дополнен безопасной предобработкой,
+фильтрацией графического OCR-шума и строгой зоной для коротких документов
+(change `improve-scanned-ocr-quality`).
 
 ## 1. Требования к серверу
 
 - Python 3.11 и `python3-venv`.
 - **Системные пакеты OCR (обязательно, вне `.venv`):**
   `tesseract-ocr`, `tesseract-ocr-rus`, `tesseract-ocr-eng`.
+  Дополнительные утилиты (`unpaper`, `qpdf`, `pngquant`, `jbig2`) **не требуются**.
 
 Установка и проверка на сервере:
 
@@ -45,11 +46,23 @@ dpkg -l tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng  # статус "ii" �
 (аналогично — в CI, job `pytest` в `.github/workflows/ci.yml`).
 
 Проверено на `ocrmypdf==17.16.0` + `tesseract 5.5.0`: вызов
-`ocrmypdf.ocr(input_path, output_path, pages="1,2", language="rus+eng", optimize=0)`
-(первые два аргумента позиционные, `pages` — строка 1-based номеров через запятую).
-При `optimize=0` дополнительные системные утилиты (например, `ghostscript`) не
-требуются; если настройки OCR изменятся, requirement перепроверяется и этот
-раздел обновляется.
+`ocrmypdf.ocr(input_path, output_path, pages="1,2", language="rus+eng",
+optimize=0, oversample=300, tesseract_pagesegmode=3, rotate_pages=False,
+deskew=False, clean=False)` (первые два аргумента позиционные, `pages` —
+строка 1-based номеров через запятую).
+
+- `oversample=300` поднимает порог растризации до 300 DPI, не меняя масштаб
+  и координаты исходной страницы (в отличие от `image_dpi`).
+- `tesseract_pagesegmode=3` сохраняет смешанную вёрстку «бланк + тело».
+- `rotate_pages`, `deskew` и `clean` отключены: поворот/дескью подменяют
+  изображение страницы и расходят координаты с оригиналом, который рендерит
+  фронтенд; `clean` к тому же требует отсутствующего системного `unpaper`.
+- `tessedit_char_whitelist` не задаётся (слишком широк для `rus+eng` и
+  подавляет легитимные символы).
+
+При `optimize=0` и отключённых `deskew`/`clean` дополнительные системные
+утилиты не требуются; если настройки OCR изменятся, requirement
+перепроверяется и этот раздел обновляется.
 
 ### Что будет при отсутствии системного tesseract
 
@@ -67,7 +80,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-В `requirements.txt` после приёмки OCR-change'а добавляется **только `ocrmypdf`**.
+В `requirements.txt` из OCR-стека добавлен **только `ocrmypdf`**.
 Dev-зависимости (`pytest`, `playwright`, `ruff`) — в `requirements-dev.txt`,
 который подключает `requirements.txt` через `-r`.
 
@@ -104,8 +117,10 @@ curl http://127.0.0.1:8000/api/v1/health
 ## 5. CI
 
 `.github/workflows/ci.yml` (job `pytest`) устанавливает системные tesseract и языки
-минимальной командой apt перед прогоном `pytest -q`. При изменении OCR-стека или
-добавлении системной зависимости обновлять **и этот файл, и ci.yml**.
+минимальной командой apt перед прогоном `pytest -q`. В change'е
+`improve-scanned-ocr-quality` новых системных утилит не потребовалось, поэтому
+`ci.yml` не изменялся. При добавлении системной зависимости обновлять **и этот
+файл, и ci.yml** (только с отдельного разрешения).
 
 ## 6. При переходе на Docker (пока вне объёма)
 
