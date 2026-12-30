@@ -113,8 +113,31 @@ AGENTS.md) и на CI с другим системным шрифтом заме
 > удаление рабочей ветки. Каждый шаг git/GitHub — только с явного разрешения
 > пользователя.
 
-- [ ] 4.1 Создать ветку `feature/add-visual-patch-noise-filter` от `main`,
-  закоммитить изменения, выполнить push и открыть PR в `main` (по разрешению).
-- [ ] 4.2 Зафиксировать факт приёмки GitHub (ID PR + зелёный прогон), закрыть
-  задачи приёмки и перенести change в архив в том же PR до слияния (по разрешению).
-- [ ] 4.3 После слияния удалить рабочую ветку локально и удалённо (по разрешению).
+- [x] 4.1 Создана ветка `feature/add-visual-patch-noise-filter` от `main`
+  (`e4ab501`, `86b306e`), выполнен push и открыт PR #33 в `main`.
+- [x] 4.2 Факт приёмки подтверждён GitHub, задачи закрыты и change перенесён
+  в архив в том же PR #33 до слияния.
+
+### Факт приёмки (2026-12-30)
+
+- **Pull request:** #33 — https://github.com/EduardParfenov/file_compare_v2/pull/33
+  (head `feature/add-visual-patch-noise-filter`, base `main`), коммиты
+  `e4ab501` и `86b306e`.
+- **Прогон проверки:** GitHub Actions run `52740983884` — job `pytest` —
+  SUCCESS (4 мин 36 с)
+  https://github.com/EduardParfenov/file_compare_v2/actions/runs/52740983884/job/163233855323;
+  job `js-tests` — SUCCESS (15 с)
+  https://github.com/EduardParfenov/file_compare_v2/actions/runs/52740983884/job/163233855022.
+- **Локальные проверки перед пушем:** `pytest -q` — 221 passed, 4 warnings,
+  без `skipped`/`error`; `npm test` — 49 passed; `ruff check .` /
+  `ruff format --check .` — чисто; `openspec validate
+  add-visual-patch-noise-filter --strict` — valid;
+  `openspec validate --specs --strict` — 5 passed, 0 failed;
+  `uvicorn main:app` + `GET /api/v1/health` — `status=ok`, без адреса
+  эндпоинта.
+- **Порядок:** задачи закрыты и change заархивирован в PR #33 до слияния,
+  канонический порядок `AGENTS.md` §10 соблюдён; прямой push в `main` не
+  выполнялся.
+
+После слияния PR рабочая ветка удаляется локально и удалённо отдельным шагом
+по разрешению пользователя.
