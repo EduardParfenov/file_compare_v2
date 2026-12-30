@@ -1,15 +1,13 @@
-"""Красные калибровочные тесты (п. 1.8, 1.10, 1.11 матрицы ``tasks.md``).
+"""Красные калибровочные тесты (п. 1.8, 1.10 матрицы ``tasks.md``).
 
 Синтетический golden set строится из ``letter_case`` (пять известных правок) и
-визуально одинакового бланка с разным распознанным текстом. Реальные сканы
-``input/скан_1.pdf`` и ``input/скан_2.pdf`` читаются только по отдельному
-явному разрешению пользователя, вне репозитория и без фрагментов текста
-в тестах и отчётах.
+визуально одинакового бланка с разным распознанным текстом. Тесты не зависят
+от приватной папки ``input/``; калибровка на разрешённых сканах выполнялась
+вне CI и зафиксирована агрегатами в ``tests/OCR_QUALITY_MATRIX.md``.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from services.pdf_handler import _read_ocr_lines
@@ -23,7 +21,6 @@ EXPECTED_COMPARE_KEYS = {
     "summary",
     "meta",
 }
-INPUT_DIR = Path(__file__).resolve().parents[1] / "input"
 
 HEAD_NOISE_A = [
     (72.0, 40.0, "№ 101/26-А"),
@@ -192,50 +189,3 @@ def test_vl_diagnostic_stays_isolated(
     assert set(payload) == EXPECTED_COMPARE_KEYS
     assert payload["summary"]["deleted_chars"] == 0
     assert payload["summary"]["inserted_chars"] == 0
-
-
-def test_calibration_on_authorized_scans(
-    post_compare, monkeypatch, normalized_pair
-) -> None:
-    """1.11: на разрешённых сканах правки и MOVED сохранены, шум в голове."""
-    import main
-    from services.pdf_handler import prepare_ocr_pair, pages_without_text_layer
-    from services.visual_patch_filter import select_visual_noise_pairs
-
-    path_a = INPUT_DIR / "скан_1.pdf"
-    path_b = INPUT_DIR / "скан_2.pdf"
-    assert path_a.is_file() and path_b.is_file()
-
-    def _forbidden(*args, **kwargs):
-        raise AssertionError("vLLM не должен вызываться при сравнении сканов")
-
-    monkeypatch.setattr(main.vllm_client, "stream_analysis", _forbidden)
-    monkeypatch.setattr(main.vllm_client, "stream_analysis_with_image", _forbidden)
-
-    response = post_compare(str(path_a), str(path_b))
-    assert response.status_code == 200
-    payload = response.json()
-    assert set(payload) == EXPECTED_COMPARE_KEYS
-    assert payload["summary"]["equal_chars"] >= 1340
-    assert payload["summary"]["moved_chars"] >= 54
-    assert payload["summary"]["inserted_chars"] <= 155
-    assert payload["summary"]["deleted_chars"] <= 85
-    for side in ("left_panel", "right_panel"):
-        moved = _panel_texts(payload, side, "MOVED")
-        assert len(moved) >= 2, side
-        assert moved, side
-
-    ocr_pages_a = set(pages_without_text_layer(str(path_a)))
-    ocr_pages_b = set(pages_without_text_layer(str(path_b)))
-    norm_a, norm_b = normalized_pair(str(path_a), str(path_b))
-    data_a, data_b = prepare_ocr_pair(norm_a, norm_b, ocr_pages_a, ocr_pages_b)
-    assert data_a["units"] and data_b["units"]
-    original_a, heights_a = _read_ocr_lines(norm_a, ocr_pages_a)
-    original_b, heights_b = _read_ocr_lines(norm_b, ocr_pages_b)
-    drop_a, drop_b = select_visual_noise_pairs(
-        norm_a, norm_b, original_a, original_b, {**heights_a, **heights_b}
-    )
-    assert len(drop_a) == len(drop_b) and len(drop_a) >= 1
-    for key in drop_a | drop_b:
-        assert key[1] < 225.0, "подавление не должно затрагивать тело документа"
-    _assert_bboxes_inside(payload)

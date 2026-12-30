@@ -25,9 +25,10 @@ VISUAL_PATCH_TILE: int = 8
 VISUAL_PATCH_PAD: float = 2.0
 #: Допуск по горизонтальному центру при сопоставлении строк (пункты).
 VISUAL_PATCH_X_TOL: float = 25.0
-#: Строгие пороги при высоком подобии распознанного текста (защита правок).
-VISUAL_PATCH_MAX_DIFF: float = 0.02
-VISUAL_PATCH_TILE_MAX_DIFF: float = 0.20
+#: Строгие пороги при высоком подобии распознанного текста (защита правок):
+#: почти полная идентичность растра; P0+P1 уже отсекает шум с высоким подобием.
+VISUAL_PATCH_MAX_DIFF: float = 0.005
+VISUAL_PATCH_TILE_MAX_DIFF: float = 0.03
 #: Калиброванные пороги для низкого подобия (графический мусор OCR).
 VISUAL_PATCH_NOISE_MAX_DIFF: float = 0.08
 VISUAL_PATCH_NOISE_TILE_MAX_DIFF: float = 0.25
