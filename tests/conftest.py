@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import shutil
 import socket
 import subprocess
@@ -106,7 +107,11 @@ def cyrillic_font() -> str:
 
 
 def _insert_lines(
-    page: fitz.Page, lines: list[tuple[float, float, str]], font_path: str
+    page: fitz.Page,
+    lines: list[tuple[float, float, str]],
+    font_path: str,
+    render_mode: int = 0,
+    fontsize: float = 10.0,
 ) -> None:
     """Вставить строки с кириллицей на страницу PDF.
 
@@ -114,10 +119,14 @@ def _insert_lines(
         page: Страница PyMuPDF.
         lines: Строки ``(x, y, текст)`` в пунктах страницы.
         font_path: Путь к шрифту с поддержкой кириллицы.
+        render_mode: Режим отрисовки текста (3 — невидимый слой OCR).
+        fontsize: Размер шрифта в пунктах.
     """
     page.insert_font(fontname="cyr", fontfile=font_path)
     for x, y, text in lines:
-        page.insert_text((x, y), text, fontsize=10, fontname="cyr")
+        page.insert_text(
+            (x, y), text, fontsize=fontsize, fontname="cyr", render_mode=render_mode
+        )
 
 
 @pytest.fixture
@@ -217,7 +226,11 @@ def make_mixed_pdf(tmp_path):
 
 
 def _scan_pdf_from_lines(
-    path: Path, lines: list[tuple[float, float, str]], font_path: str
+    path: Path,
+    lines: list[tuple[float, float, str]],
+    font_path: str,
+    title: str | None = None,
+    fontsize: float = 10.0,
 ) -> str:
     """Создать одностраничный PDF-скан: изображение с текстом, без текстового слоя.
 
@@ -225,19 +238,23 @@ def _scan_pdf_from_lines(
         path: Путь к создаваемому PDF.
         lines: Строки ``(x, y, текст)`` в пунктах страницы A4.
         font_path: Путь к шрифту с поддержкой кириллицы.
+        title: Метаданные для различения байтов при одинаковой графике.
+        fontsize: Размер шрифта в пунктах.
 
     Returns:
         Путь к созданному PDF-скану.
     """
     doc = fitz.open()
     page = doc.new_page(width=595, height=842)
-    _insert_lines(page, lines, font_path)
+    _insert_lines(page, lines, font_path, fontsize=fontsize)
     pix = page.get_pixmap(matrix=fitz.Matrix(2.0, 2.0))
     png = pix.tobytes("png")
     doc.close()
     scan = fitz.open()
     scan_page = scan.new_page(width=595, height=842)
     scan_page.insert_image(scan_page.rect, stream=png)
+    if title is not None:
+        scan.set_metadata({"title": title})
     scan.save(str(path))
     scan.close()
     return str(path)
@@ -287,6 +304,67 @@ def make_letter_scans(tmp_path, monkeypatch, cyrillic_font):
             digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
             registry[digest] = lines
         return path_a, path_b
+
+    return _create
+
+
+@pytest.fixture
+def make_visual_ocr_pair(tmp_path, monkeypatch, cyrillic_font):
+    """Фабрика пары сканов с управляемой графикой и невидимым слоем OCR.
+
+    Позволяет задать разный распознанный текст при визуально одинаковых (или
+    намеренно разных) отрендеренных страницах. Мок подменяет только внешнюю
+    границу ``ocrmypdf.ocr``; OCR-слой невидим (render_mode=3), как в настоящем
+    OCRmyPDF, поэтому не искажает графику при Comparison патчей.
+
+    Returns:
+        Функция ``(graphic_a, graphic_b, ocr_a, ocr_b, name, fontsize_b)``,
+        возвращающая ``(path_a, path_b)``; ``fontsize_b`` позволяет задать
+        небольшую разницу масштаба сканирования между версиями.
+    """
+    registry: dict[str, list[tuple[float, float, str]]] = {}
+
+    def _fake_ocr(
+        input_file_or_options: Any,
+        output_file: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        source = Path(str(input_file_or_options))
+        destination = Path(str(output_file))
+        shutil.copyfile(source, destination)
+        lines = registry[hashlib.sha256(source.read_bytes()).hexdigest()]
+        ordered = sorted(lines, key=lambda item: (item[1], item[0]))
+        with fitz.open(destination) as doc:
+            _insert_lines(doc[0], ordered, cyrillic_font, render_mode=3)
+            doc.saveIncr()
+
+    monkeypatch.setattr("services.pdf_handler.ocrmypdf.ocr", _fake_ocr)
+
+    def _create(
+        graphic_a: list[tuple[float, float, str]],
+        graphic_b: list[tuple[float, float, str]] | None,
+        ocr_a: list[tuple[float, float, str]],
+        ocr_b: list[tuple[float, float, str]],
+        name: str = "visual",
+        fontsize_b: float = 10.0,
+    ) -> tuple[str, str]:
+        if graphic_b is None:
+            graphic_b = graphic_a
+        paths: list[str] = []
+        for suffix, graphic, ocr, fontsize in (
+            ("a", graphic_a, ocr_a, 10.0),
+            ("b", graphic_b, ocr_b, fontsize_b),
+        ):
+            path = _scan_pdf_from_lines(
+                tmp_path / f"{name}_{suffix}.pdf",
+                graphic,
+                cyrillic_font,
+                title=suffix,
+                fontsize=fontsize,
+            )
+            registry[hashlib.sha256(Path(path).read_bytes()).hexdigest()] = ocr
+            paths.append(path)
+        return paths[0], paths[1]
 
     return _create
 
@@ -359,6 +437,31 @@ def letter_case():
             "reordered": "Копия: А.П. Примерову",
         },
     }
+
+
+@pytest.fixture
+def normalized_pair():
+    """Нормализовать пару сканов и удалить временные OCR-файлы после теста.
+
+    Returns:
+        Функция ``(path_a, path_b) -> (norm_a, norm_b)``.
+    """
+    from services.pdf_handler import normalize_scanned_pdf
+
+    created: list[str] = []
+
+    def _normalize(path_a: str, path_b: str) -> tuple[str, str]:
+        norm_a, norm_b = normalize_scanned_pdf(path_a), normalize_scanned_pdf(path_b)
+        created.extend(
+            norm
+            for norm, original in ((norm_a, path_a), (norm_b, path_b))
+            if norm != original
+        )
+        return norm_a, norm_b
+
+    yield _normalize
+    for path in created:
+        os.remove(path)
 
 
 @pytest.fixture
