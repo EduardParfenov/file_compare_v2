@@ -983,10 +983,20 @@ def prepare_ocr_pair(
     """
     original_a, heights_a = _read_ocr_lines(path_a, ocr_pages_a)
     original_b, heights_b = _read_ocr_lines(path_b, ocr_pages_b)
-    drop_a, drop_b = _symmetric_noise_pairs(
-        original_a, original_b, {**heights_a, **heights_b}
+    heights = {**heights_a, **heights_b}
+    drop_a, drop_b = _symmetric_noise_pairs(original_a, original_b, heights)
+    from services.visual_patch_filter import select_visual_noise_pairs
+
+    visual_a, visual_b = select_visual_noise_pairs(
+        path_a, path_b, original_a, original_b, heights
     )
-    logger.debug("Симметрично отсечено шумовых пар: %d", len(drop_a))
+    drop_a |= visual_a
+    drop_b |= visual_b
+    logger.debug(
+        "Симметрично отсечено шумовых пар: всего %d, визуальных %d",
+        len(drop_a),
+        len(visual_a),
+    )
     data_a = _extract_document(
         path_a, _ExtractionOptions(ocr_pages_a, drop_a, original_a, bool(original_a))
     )
